@@ -43,7 +43,7 @@ before(async () => {
       const q = JSON.parse(init.body).q;
       // full-size photo only for the garland; plates get a photo of a different product
       if (q.includes('garland')) return new Response(JSON.stringify({ images: [
-        { title: 'Pastel yellow sage blue balloon garland arch kit A', imageUrl: 'https://img.example.com/a-full.jpg', imageWidth: 1200, domain: 'www.amazon.com' },
+        { title: 'Pastel yellow sage blue balloon garland arch kit A', imageUrl: 'https://img.example.com/a-full.jpg', imageWidth: 1200, domain: 'www.amazon.com', link: 'https://www.amazon.com/Pastel-Garland/dp/B0ABC123' },
       ] }), { status: 200 });
       return new Response(JSON.stringify({ images: [
         { title: 'Dinosaur napkins 20 pack', imageUrl: 'https://img.example.com/wrong.jpg', imageWidth: 1200, domain: 'www.amazon.com' },
@@ -109,6 +109,22 @@ test('every product gets a link a tap can open', () => {
   assert.equal(productUrl({ title: 'Plates', source: 'Walmart - Seller', link: '' }), 'https://www.walmart.com/search?q=Plates');
   assert.equal(productUrl({ title: 'Cups', source: 'Some Shop' }), 'https://www.google.com/search?tbm=shop&q=Cups');
   assert.match(productUrl({ title: 'x', source: 'Target', link: 'javascript:alert(1)' }), /^https:\/\/www\.target\.com/);
+});
+
+test('exact product page: found from the photo lookup, never a search or category page', async () => {
+  const { findListing, isProductPage, isSearchLink, productUrl } = require('../mcp-servers/serper-search');
+  assert.ok(isProductPage('https://www.walmart.com/ip/Gold-Rim-Cups/12345', 'walmart.com'));
+  assert.ok(isProductPage('https://www.etsy.com/listing/123456/sage-arch', 'etsy.com'));
+  assert.ok(!isProductPage('https://www.walmart.com/search?q=cups', 'walmart.com'));
+  assert.ok(!isProductPage('https://www.walmart.com/browse/party/123', 'walmart.com'));
+  assert.ok(!isProductPage('https://evil.example.com/ip/1', 'walmart.com'));
+  assert.ok(isSearchLink(productUrl({ title: 'Cups', source: 'Walmart' })));
+  assert.ok(!isSearchLink('https://www.walmart.com/ip/Gold-Rim-Cups/12345'));
+
+  const found = await findListing('pastel yellow sage blue balloon garland arch kit A', 'Amazon');
+  assert.deepEqual(found, { image: 'https://img.example.com/a-full.jpg', link: 'https://www.amazon.com/Pastel-Garland/dp/B0ABC123' });
+  const miss = await findListing('bunny print paper plates pastel A', 'Amazon'); // only a different product comes back
+  assert.deepEqual(miss, { image: '', link: '' });
 });
 
 test('store names are clean', () => {

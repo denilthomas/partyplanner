@@ -3,7 +3,7 @@ const path = require('path');
 const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
-const { searchProducts, searchKits, findFullImage } = require('./mcp-servers/serper-search');
+const { searchProducts, searchKits, findListing, isSearchLink } = require('./mcp-servers/serper-search');
 const { buildCheckoutPlan, createUCPCheckout, completeUCPCheckout } = require('./mcp-servers/ucp-checkout');
 
 const app = express();
@@ -529,7 +529,7 @@ async function findBoardProduct(piece, used) {
 // Streams newline-delimited JSON so the phone can paint as results land:
 //   {type:'theme', theme, pieces}  → after the planner (~a few seconds)
 //   {type:'pick', index, pick}     → one per piece, as each search returns
-//   {type:'image', index, url}     → full-size listing photo, when one is found
+//   {type:'image', index, url?, link?} → full-size photo and/or exact product page, when found
 //   {type:'done', subtotal, budget, timings}
 // Errors before the first line are a normal JSON error response.
 app.post('/api/moodboard', async (req, res) => {
@@ -595,8 +595,11 @@ app.post('/api/moodboard', async (req, res) => {
     });
     if (c) {
       try {
-        const url = await findFullImage(c.name, c.retailer);
-        if (url && url !== c.image) send({ type: 'image', index, url });
+        const found = await findListing(c.name, c.retailer);
+        const ev = { type: 'image', index };
+        if (found.image && found.image !== c.image) ev.url = found.image;
+        if (found.link && isSearchLink(c.url)) ev.link = found.link; // exact product page
+        if (ev.url || ev.link) send(ev);
       } catch (err) { console.error('[moodboard] full image failed:', err.message); }
     }
   }));

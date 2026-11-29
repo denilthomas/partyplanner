@@ -1371,6 +1371,12 @@
         renderBoard();
       } else if (ev.type === 'image' && board && board.picks[ev.index] && board.picks[ev.index].product) {
         const pick = board.picks[ev.index];
+        if (ev.link && /^https?:\/\//i.test(ev.link)) {
+          pick.product = { ...pick.product, link: ev.link };
+          const a = document.querySelector(`.board-tile[data-index="${ev.index}"] .board-img`);
+          if (a) { a.href = ev.link; a.target = '_blank'; a.rel = 'noopener'; }
+        }
+        if (!ev.url) return true;
         const hi = new Image();
         hi.onload = () => {
           if (token !== boardReq) return;

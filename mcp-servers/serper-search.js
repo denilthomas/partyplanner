@@ -239,16 +239,48 @@ function titleOverlap(a, b) {
   return n / Math.min(A.size, B.size);
 }
 
-async function findFullImage(title, retailer) {
-  const site = { Amazon: 'amazon.com', Walmart: 'walmart.com', Target: 'target.com', Etsy: 'etsy.com', Michaels: 'michaels.com', 'Hobby Lobby': 'hobbylobby.com' }[retailer];
-  if (!site || !title) return '';
-  const q = `${String(title).slice(0, 90)} site:${site}`;
-  const data = await serperPost(IMAGES_ENDPOINT, { q, num: 5 });
-  const hit = ((data && data.images) || []).find(img =>
-    String(img.domain || img.link || '').includes(site.split('.')[0])
-    && (img.imageWidth || 0) >= 500
-    && titleOverlap(img.title, title) >= 0.6);
-  return hit ? hit.imageUrl : '';
+// Product pages (not search or category pages) on each store.
+const PRODUCT_PAGE = {
+  'amazon.com': /\/(dp|gp\/product)\//i,
+  'walmart.com': /\/ip\//i,
+  'target.com': /\/p\//i,
+  'etsy.com': /\/listing\/\d+/i,
+  'michaels.com': /\/product\//i,
+  'hobbylobby.com': /\/p\//i,
+};
+const STORE_SITES = { Amazon: 'amazon.com', Walmart: 'walmart.com', Target: 'target.com', Etsy: 'etsy.com', Michaels: 'michaels.com', 'Hobby Lobby': 'hobbylobby.com' };
+
+function isProductPage(url, site) {
+  try {
+    const u = new URL(url);
+    return u.hostname.endsWith(site) && PRODUCT_PAGE[site].test(u.pathname);
+  } catch { return false; }
 }
 
-module.exports = { searchInspiration, searchProducts, searchKits, findFullImage, retailerName, titleOverlap, productUrl };
+// One image search on the product's own store returns both the full-size
+// listing photo and the page it came from — usually the exact product page.
+// Only trusted when the store matches and the titles clearly overlap.
+// Returns { image, link }; either may be ''.
+async function findListing(title, retailer) {
+  const site = STORE_SITES[retailer];
+  if (!site || !title) return { image: '', link: '' };
+  const q = `${String(title).slice(0, 90)} site:${site}`;
+  const data = await serperPost(IMAGES_ENDPOINT, { q, num: 5 });
+  const hits = ((data && data.images) || []).filter(img =>
+    String(img.domain || img.link || '').includes(site.split('.')[0])
+    && titleOverlap(img.title, title) >= 0.6);
+  const big = hits.find(img => (img.imageWidth || 0) >= 500);
+  const page = hits.find(img => isProductPage(img.link, site));
+  return { image: big ? big.imageUrl : '', link: page ? page.link : '' };
+}
+
+async function findFullImage(title, retailer) {
+  return (await findListing(title, retailer)).image;
+}
+
+// True for our fallback links (a store search), which an exact page beats.
+function isSearchLink(url) {
+  return Object.values(STORE_SEARCH).some(b => String(url).startsWith(b)) || String(url).startsWith('https://www.google.com/search');
+}
+
+module.exports = { searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };

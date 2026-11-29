@@ -96,10 +96,11 @@ test("the board's name never replaces the theme the user picked", async () => {
 test('a full-size photo replaces the thumbnail, and the chat button stays off the photos', async () => {
   const lines = stream(BOARD);
   const big = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000"/>');
-  lines.splice(lines.length - 1, 0, { type: 'image', index: 0, url: big });
+  lines.splice(lines.length - 1, 0, { type: 'image', index: 0, url: big, link: 'https://www.target.com/p/garland/-/A-123' });
   const { page } = await openBoardApp({ '/api/moodboard': () => ({ ndjson: lines }) });
   await buildBoard(page);
   await h.waitFor(page, () => document.querySelector('#board-setup img').src.startsWith('data:image/svg'));
+  assert.equal(await page.$eval('#board-setup .board-img', (a) => a.href), 'https://www.target.com/p/garland/-/A-123', 'exact product page replaces the link');
 
   await h.waitFor(page, () => {
     const fab = document.querySelector('.chat-open-btn').getBoundingClientRect();
