@@ -35,6 +35,7 @@ app.get('/api/health', (req, res) => {
     // Which models will be tried, in order (no secrets).
     models: {
       claude: AGENT_MODEL,
+      fitCheck: fitEnabled() ? fitModel : 'off', // checks each pick fits the party
       geminiVision: geminiModelsFor('vision'),
       geminiImage: geminiModelsFor('image'),
     },
@@ -175,7 +176,7 @@ app.post('/api/checkout/complete', async (req, res) => {
 const FACETS = ['backdrop', 'table', 'accent'];
 
 // Call Anthropic Messages API with a forced single-tool call; return the tool input object.
-async function callAgentTool({ system, tool, messages, max_tokens = 2048 }) {
+async function callAgentTool({ system, tool, messages, max_tokens = 2048, model = AGENT_MODEL }) {
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -184,7 +185,7 @@ async function callAgentTool({ system, tool, messages, max_tokens = 2048 }) {
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
-      model: AGENT_MODEL,
+      model,
       max_tokens,
       system,
       tools: [tool],
@@ -513,13 +514,98 @@ const LICENSED_STORES = new Set(['Target', 'Walmart', 'Amazon']);
 // two tiles (a garland kit often matches "garland" and "backdrop" searches).
 const listingKey = (c) => (c.url || '').split('?')[0] || String(c.name).toLowerCase().slice(0, 60);
 
-function boardCandidate(candidates, piece = {}, used = new Set()) {
-  const c = candidates.find((c) => c.image && c.price > 0
+const titleKey = (c) => String(c.name).toLowerCase().slice(0, 60);
+const isUsed = (c, used) => used.has(listingKey(c)) || used.has(titleKey(c));
+const claim = (c, used) => { used.add(listingKey(c)); used.add(titleKey(c)); return c; };
+
+// Candidates that could go on the board: a photo, a price, the right store
+// for licensed pieces, and not already on this board.
+function eligible(candidates, piece = {}, used = new Set()) {
+  return candidates.filter((c) => c.image && c.price > 0
     && (!piece.licensed || LICENSED_STORES.has(c.retailer))
-    && !used.has(listingKey(c)) && !used.has(String(c.name).toLowerCase().slice(0, 60))) || null;
-  if (c) { used.add(listingKey(c)); used.add(String(c.name).toLowerCase().slice(0, 60)); }
-  return c;
+    && !isUsed(c, used));
 }
+
+function boardCandidate(candidates, piece = {}, used = new Set()) {
+  const c = eligible(candidates, piece, used)[0] || null;
+  return c ? claim(c, used) : null;
+}
+
+// ══════════════════════════════════════
+//  FIT CHECK — does this listing belong on this board?
+// ══════════════════════════════════════
+//
+// Search ranks by relevance to the words, not to the party. A fast model
+// looks at the top few listings for each piece and picks the first that fits
+// the occasion and the look; for the big "setup" pieces it also looks at the
+// photos (a balloon arch photographed at someone's baby shower, with their
+// name on the sign, does not belong on a retirement board).
+// Returns an index into `cands`, -1 if none fit, or null if the check could
+// not run (callers then fall back to search order).
+
+const FIT_MODEL = process.env.FIT_MODEL || 'claude-haiku-4-5';
+const fitEnabled = () => process.env.FIT_CHECK !== 'off';
+let fitModel = FIT_MODEL;
+
+const FIT_SYSTEM = [
+  'You check store listings for a party mood board. Pick the FIRST listing that fits; return -1 if none do.',
+  'A listing does NOT fit when:',
+  '- it is made for a different occasion than this party (e.g. baby shower, gender reveal, bridal, Christmas, Halloween, a different age number) — generic listings that name many occasions are fine;',
+  '- its photo shows a name, date or message for a different person or occasion (except personalized items, whose sample name will be replaced);',
+  '- its main colors clearly clash with the look (e.g. rainbow or red items on an emerald-and-gold board);',
+  '- it shows a licensed character or brand the party did not ask for.',
+  'Be practical: close colors are fine; do not reject for small details.',
+].join('\n');
+
+const FIT_TOOL = {
+  name: 'choose_listing',
+  description: 'Choose the first listing that fits the board, or -1 if none fit.',
+  input_schema: {
+    type: 'object',
+    properties: { index: { type: 'integer' }, reason: { type: 'string' } },
+    required: ['index'],
+  },
+};
+
+async function fitCheck(piece, cands, ctx = {}) {
+  if (!fitEnabled() || !cands.length || !ANTHROPIC_KEY) return null;
+  const withPhotos = piece.shot === 'setup';
+  const list = cands.map((c, i) => `${i}. ${c.name} — ${c.retailer}, $${c.price}`).join('\n');
+  const text = `Party: ${ctx.occasion || 'a party'}${ctx.honoree ? ` for ${ctx.honoree}` : ''}${ctx.age ? `, turning ${ctx.age}` : ''}\n` +
+    `Look: ${ctx.look || '(not named)'}${ctx.description ? ` — ${ctx.description}` : ''}\n` +
+    `Palette: ${(ctx.palette || []).join(', ') || '(any)'}${ctx.licensed ? `\nThe user asked for: ${ctx.licensed} (characters or brands from it are welcome)` : ''}\n` +
+    `Piece: ${piece.item_name}${piece.personalized ? ' (personalized)' : ''}\n\nListings:\n${list}` +
+    (withPhotos ? '\n\nThe photos below are listings 0, 1, 2… in order.' : '');
+  const ask = async (photos) => {
+    const content = photos
+      ? [{ type: 'text', text }, ...cands.map((c) => ({ type: 'image', source: { type: 'url', url: c.image } }))]
+      : text;
+    const out = await callAgentTool({ system: FIT_SYSTEM, tool: FIT_TOOL, messages: [{ role: 'user', content }], max_tokens: 200, model: fitModel });
+    const i = parseInt(out.index, 10);
+    return Number.isInteger(i) && i >= -1 && i < cands.length ? i : null;
+  };
+  try {
+    return await ask(withPhotos);
+  } catch (err) {
+    if (/model/i.test(err.message) && fitModel !== AGENT_MODEL) { // fast model unavailable: use the main one from now on
+      console.error('[fit] falling back to', AGENT_MODEL, '-', err.message);
+      fitModel = AGENT_MODEL;
+    }
+    try { return await ask(false); } catch (e2) { console.error('[fit] check failed:', e2.message); return null; }
+  }
+}
+
+// Pick from one search's results: the fit check's choice, else search order.
+async function chooseFrom(results, piece, used, ctx) {
+  const cands = eligible(results, piece, used).slice(0, withPhotoLimit(piece));
+  if (!cands.length) return { c: null, rejected: false };
+  const i = await fitCheck(piece, cands, ctx);
+  if (i === -1) return { c: null, rejected: true };
+  const order = i == null ? cands : [cands[i], ...cands.filter((_, k) => k !== i)];
+  const c = order.find((x) => !isUsed(x, used)); // another piece may have claimed it meanwhile
+  return { c: c ? claim(c, used) : null, rejected: false };
+}
+const withPhotoLimit = (piece) => (piece.shot === 'setup' ? 3 : 4);
 
 // Planner queries can be too specific ("sage green and cream golf ball
 // confetti table scatter") and find nothing at our stores. On a miss, retry
@@ -533,16 +619,19 @@ function queryLadder(piece) {
   return [...new Set([first, plain, name].filter((q) => q && q.split(' ').length >= 1))];
 }
 
-async function findBoardProduct(piece, used, misses) {
+async function findBoardProduct(piece, used, misses, ctx = {}) {
   const tried = [];
+  let rejected = 0;
   for (const q of queryLadder(piece)) {
     tried.push(q);
-    const c = boardCandidate(await searchProducts(q, 5), piece, used);
-    if (c) return c;
+    const r = await chooseFrom(await searchProducts(q, 5), piece, used, ctx);
+    if (r.c) return r.c;
+    if (r.rejected) rejected++;
   }
-  const kit = boardCandidate(await searchKits(piece.item_name || tried[0], 3), piece, used);
-  if (kit) return kit;
-  if (misses) misses.push({ item: piece.item_name, tried });
+  const kit = await chooseFrom(await searchKits(piece.item_name || tried[0], 3), piece, used, ctx);
+  if (kit.c) return kit.c;
+  if (kit.rejected) rejected++;
+  if (misses) misses.push({ item: piece.item_name, tried, rejected_by_fit: rejected });
   return null;
 }
 
@@ -568,6 +657,19 @@ function startNdjson(res) {
   return (obj) => res.write(JSON.stringify(obj) + '\n');
 }
 
+// What the fit check needs to know about the party and the look.
+function fitContext(plan = {}, look = {}) {
+  return {
+    occasion: plan.eventType || null,
+    honoree: plan.honoreeName || null,
+    age: plan.honoreeAge || null,
+    look: look.name || null,
+    description: look.description || null,
+    palette: look.palette || [],
+    licensed: plan.themePreference || null,
+  };
+}
+
 const pieceSummary = (p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot || 'detail' });
 
 function pickFor(piece, c) {
@@ -589,11 +691,11 @@ function pickFor(piece, c) {
 // Finds a product for each piece in parallel and streams it as it lands.
 // `extra` is merged into every event (e.g. { dir: 1 } for directions).
 // `lookup(index)` says whether to look for a sharper photo / exact page.
-async function streamPieces(pieces, { send, used, misses, extra = {}, offset = 0, lookup = () => true, onPick = () => {} }) {
+async function streamPieces(pieces, { send, used, misses, ctx = {}, extra = {}, offset = 0, lookup = () => true, onPick = () => {} }) {
   await Promise.all(pieces.map(async (piece, i) => {
     const index = i + offset;
     let c = null;
-    try { c = await findBoardProduct(piece, used, misses); } catch (err) { console.error('[board] search failed:', err.message); }
+    try { c = await findBoardProduct(piece, used, misses, ctx); } catch (err) { console.error('[board] search failed:', err.message); }
     const pick = pickFor(piece, c);
     onPick(pick);
     send({ type: 'pick', ...extra, index, pick });
@@ -669,7 +771,7 @@ app.post('/api/moodboard', async (req, res) => {
   let tFirst = seedPicks.length ? 0 : null;
   const misses = [];
   await streamPieces(pieces, {
-    send, used, misses, offset: seedPicks.length,
+    send, used, misses, offset: seedPicks.length, ctx: fitContext(plan, theme),
     onPick: (pick) => { subtotal += pick.line_total; if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
   });
   const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: pieces.length - misses.length + seedPicks.length, of: pieces.length + seedPicks.length };
@@ -815,8 +917,9 @@ app.post('/api/directions', async (req, res) => {
   const used = new Set(); // no listing appears in two looks
   const misses = [];
   let tFirst = null;
+  const plan = { ...cleanPlan(known), ...cleanPlan(out.plan) };
   await Promise.all(directions.map((d, dir) => streamPieces(d.pieces, {
-    send, used, misses, extra: { dir },
+    send, used, misses, extra: { dir }, ctx: fitContext(plan, d),
     lookup: (index, piece) => piece.shot === 'setup', // sharp photo for the big tile only
     onPick: (pick) => { if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
   })));
@@ -834,5 +937,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
+app._board = { fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
 module.exports = app;

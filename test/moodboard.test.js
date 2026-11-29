@@ -2,6 +2,7 @@
 // back as NDJSON. One Claude call only. Upstreams are stubbed via fetch.
 process.env.ANTHROPIC_API_KEY = 'sk-test';
 process.env.SERPER_API_KEY = 'serper-test';
+process.env.FIT_CHECK = 'off'; // fit check has its own tests (fit.test.js)
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
