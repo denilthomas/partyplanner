@@ -17,6 +17,8 @@
   //   extractedItems  — pieces found in photos the user uploaded in chat
   //   directions      — { text, looks: [{ name, description, palette, signature_motif, picks }] }
   //   board           — { theme, picks, removed, direction } — the chosen look, grown to a full board
+  //   savedLooks      — looks the user hearted (kept when new looks come in)
+  //   parties         — every party, filed (see M.snapshotParty); currentPartyId is the one open
   //   stage           — last journey stage (resumed via M.resumeStage)
   function loadData() {
     const defaults = {
@@ -26,6 +28,9 @@
       extractedItems: [],
       inspirationUrls: [],
       stage: 'home',
+      savedLooks: [],
+      parties: [],
+      currentPartyId: null,
     };
     try {
       const raw = localStorage.getItem('partyplanner');
@@ -39,7 +44,12 @@
     } catch { return defaults; }
   }
 
+  // Every save also files the open party in My Parties (once it has something in it).
   function saveData(d) {
+    if (d.parties && M.partyHasContent(d)) {
+      if (!d.currentPartyId) d.currentPartyId = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      d.parties = M.upsertParty(d.parties, M.snapshotParty(d));
+    }
     try { localStorage.setItem('partyplanner', JSON.stringify(d)); } catch (e) { console.warn('[partyplanner] save failed', e); }
   }
 
@@ -712,6 +722,7 @@
     bottomSheet.classList.toggle('sheet-offstage', stage !== 'home');
     document.body.dataset.stage = stage; // hook for CSS, tests and debugging
     if (stage !== 'cart') closeFieldPicker();
+    if (stage === 'home') { confirmRemove = null; renderMyParties(); }
     placeChatButton();
   }
 
@@ -918,6 +929,40 @@
       </div>`).join('');
   }
 
+  const isSavedLook = (look) => (data.savedLooks || []).some((s) => s.name === look.name);
+
+  // Heart = keep this look, even after asking for 3 different ones.
+  function toggleSavedLook(look) {
+    data.savedLooks = isSavedLook(look)
+      ? data.savedLooks.filter((s) => s.name !== look.name)
+      : [...(data.savedLooks || []), JSON.parse(JSON.stringify(look))];
+    saveData(data);
+    renderDirections();
+  }
+
+  function lookCard(look, attrs) {
+    const hero = look.picks.find((p) => p.shot === 'setup' && (p.pending || p.product)) || look.picks.find((p) => p.pending || p.product);
+    const rest = look.picks.filter((p) => p !== hero && (p.pending || p.product)).slice(0, 3);
+    const saved = isSavedLook(look);
+    const card = document.createElement('div');
+    card.className = 'look-card';
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    Object.assign(card.dataset, attrs);
+    card.innerHTML = `
+      <div class="look-head"><span class="look-name">${escapeHtml(look.name)}</span>
+        <button type="button" class="heart${saved ? ' on' : ''}" aria-pressed="${saved}" aria-label="${saved ? 'Saved' : 'Save this look'}">${saved ? '♥' : '♡'}</button></div>
+      <div class="look-desc">${escapeHtml(look.description || '')}</div>
+      <div class="look-tiles">
+        ${hero ? lookTile(hero, 'look-hero') : ''}
+        <div class="look-row">${rest.map((p) => lookTile(p, '')).join('')}</div>
+      </div>`;
+    card.querySelector('.heart').addEventListener('click', (e) => { e.stopPropagation(); toggleSavedLook(look); });
+    card.addEventListener('click', () => pickLook(look));
+    card.addEventListener('keydown', (e) => { if (e.key === 'Enter') pickLook(look); });
+    return card;
+  }
+
   function renderDirections() {
     const d = data.directions;
     if (!d || !d.looks) return;
@@ -925,23 +970,22 @@
     $('#directions-title').textContent = 'Pick a look';
     $('#directions-sub').textContent = d.text ? `For: ${d.text}` : 'Tap the one that feels right';
     directionsList.innerHTML = '';
-    d.looks.forEach((look, i) => {
-      const hero = look.picks.find((p) => p.shot === 'setup' && (p.pending || p.product)) || look.picks.find((p) => p.pending || p.product);
-      const rest = look.picks.filter((p) => p !== hero && (p.pending || p.product)).slice(0, 3);
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'look-card';
-      card.dataset.look = i;
-      card.innerHTML = `
-        <div class="look-head"><span class="look-name">${escapeHtml(look.name)}</span><span class="look-go" aria-hidden="true">›</span></div>
-        <div class="look-desc">${escapeHtml(look.description || '')}</div>
-        <div class="look-tiles">
-          ${hero ? lookTile(hero, 'look-hero') : ''}
-          <div class="look-row">${rest.map((p) => lookTile(p, '')).join('')}</div>
-        </div>`;
-      card.addEventListener('click', () => pickDirection(i));
-      directionsList.appendChild(card);
-    });
+    const fresh = d.looks.map((look, i) => ({ look, i })).filter(({ look }) => !isSavedLook(look));
+    const saved = data.savedLooks || [];
+    if (saved.length) {
+      const h = document.createElement('div');
+      h.className = 'looks-section';
+      h.textContent = `Saved (${saved.length})`;
+      directionsList.appendChild(h);
+      saved.forEach((look, s) => directionsList.appendChild(lookCard(look, { saved: s })));
+      if (fresh.length) {
+        const h2 = document.createElement('div');
+        h2.className = 'looks-section';
+        h2.textContent = 'New ideas';
+        directionsList.appendChild(h2);
+      }
+    }
+    fresh.forEach(({ look, i }) => directionsList.appendChild(lookCard(look, { look: i })));
     const again = document.createElement('button');
     again.type = 'button';
     again.className = 'btn btn-secondary looks-again';
@@ -953,10 +997,14 @@
   // Returns false if the journey can't start right now.
   function startDirections(text, opts = {}) {
     const words = String(text || '').trim();
-    if (!words || !journey.send('DESCRIBE')) return false;
+    if (!words || !journey.can('DESCRIBE')) return false;
+    // A new celebration is a new party; the last one stays in My Parties
+    // (filed first, at the stage it was left in).
+    if (!opts.keepPlan) startNewParty();
+    journey.send('DESCRIBE');
+    if (homeChatInput) homeChatInput.value = ''; // it's in the party now; home is ready for the next one
     const token = ++dirReq;
     boardReq++; // a board still loading is now stale
-    if (!opts.keepPlan) data.partyPlan = emptyPlan(); // a new celebration starts a new plan
     clearStageError('directions-screen');
     renderDirectionsLoading();
     let looks = null;
@@ -1001,8 +1049,7 @@
     return true;
   }
 
-  function pickDirection(i) {
-    const look = data.directions && data.directions.looks[i];
+  function pickLook(look) {
     if (!look || !journey.can('PICK')) return;
     dirReq++; // stop updating the looks screen
     const seed = look.picks.filter((p) => p.product && !p.pending);
@@ -1011,6 +1058,86 @@
 
   const directionsBackBtn = $('#directions-back');
   if (directionsBackBtn) directionsBackBtn.addEventListener('click', () => { dirReq++; journey.send('BACK'); });
+
+  // ══════════════════════════════════════
+  //  MY PARTIES — each celebration saved on its own
+  // ══════════════════════════════════════
+  //
+  //  The open party is the working copy (partyPlan, directions, board, cart…);
+  //  saveData files it in data.parties. Opening another party files this one
+  //  and copies that one in, then jumps the journey to where it was left.
+
+  const partiesSection = $('#my-parties');
+  const partiesList = $('#parties-list');
+  let confirmRemove = null; // party id waiting for a second tap
+
+  function refreshPartyViews() {
+    renderHomeCards();
+    renderPlanCard();
+    updateBucketUI();
+    renderCart();
+    if (data.directions) renderDirections();
+    if (data.board) renderBoard();
+    renderMyParties();
+  }
+
+  function startNewParty() {
+    saveData(data); // file the current party first
+    Object.assign(data, M.emptyParty());
+    data.currentPartyId = null;
+    boardReq++;
+    refreshPartyViews();
+  }
+
+  function openParty(id) {
+    const p = (data.parties || []).find((x) => x.id === id);
+    if (!p) return;
+    dirReq++; boardReq++; // anything still loading belongs to the old party
+    saveData(data);
+    M.PARTY_FIELDS.forEach((k) => { data[k] = JSON.parse(JSON.stringify(p[k] == null ? M.emptyParty()[k] : p[k])); });
+    data.partyPlan = { ...emptyPlan(), ...data.partyPlan };
+    data.partyBucket = M.normalizeCart(data.partyBucket);
+    data.currentPartyId = id;
+    refreshPartyViews();
+    journey.reset(M.resumeStage(p.stage, data), 'OPEN_PARTY');
+  }
+
+  function removeParty(id) {
+    data.parties = (data.parties || []).filter((x) => x.id !== id);
+    if (data.currentPartyId === id) {
+      Object.assign(data, M.emptyParty());
+      data.currentPartyId = null;
+    }
+    confirmRemove = null;
+    saveData(data);
+    refreshPartyViews();
+  }
+
+  function renderMyParties() {
+    if (!partiesList) return;
+    const parties = data.parties || [];
+    partiesSection.classList.toggle('hidden', parties.length === 0);
+    partiesList.innerHTML = '';
+    parties.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'party-row';
+      row.dataset.party = p.id;
+      const asking = confirmRemove === p.id;
+      row.innerHTML = `
+        <button type="button" class="party-open">
+          <span class="party-title">${escapeHtml(M.partyTitle(p))}</span>
+          <span class="party-status">${escapeHtml(M.partyStatus(p))}</span>
+          <span class="party-go">Continue →</span>
+        </button>
+        <button type="button" class="party-remove${asking ? ' asking' : ''}" aria-label="Remove party">${asking ? 'Remove?' : '✕'}</button>`;
+      row.querySelector('.party-open').addEventListener('click', () => openParty(p.id));
+      row.querySelector('.party-remove').addEventListener('click', () => {
+        if (confirmRemove === p.id) removeParty(p.id);
+        else { confirmRemove = p.id; renderMyParties(); }
+      });
+      partiesList.appendChild(row);
+    });
+  }
 
   // ══════════════════════════════════════
   //  MOOD BOARD — the chosen look as a full board of real products
@@ -1055,11 +1182,17 @@
         <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${formatCurrency(prod.price || 0)}</span>
       </a>
       <div class="board-caption">${escapeHtml(prod.title || p.item_name)}</div>
-      <button class="board-remove" aria-label="Remove from board">✕</button>`;
+      <button class="board-remove" aria-label="Remove from board">✕</button>
+      <button type="button" class="heart board-heart${p.saved ? ' on' : ''}" aria-pressed="${!!p.saved}" aria-label="${p.saved ? 'Kept on new boards' : 'Keep this on new boards'}">${p.saved ? '♥' : '♡'}</button>`;
     const img = tile.querySelector('img');
     img.addEventListener('error', () => {
       if (prod.thumb_small && img.src !== prod.thumb_small) { img.src = prod.thumb_small; return; }
       img.replaceWith(Object.assign(document.createElement('div'), { className: 'board-noimg', textContent: p.item_name }));
+    });
+    tile.querySelector('.board-heart').addEventListener('click', () => {
+      p.saved = !p.saved;
+      saveData(data);
+      renderBoard();
     });
     tile.querySelector('.board-remove').addEventListener('click', () => {
       data.board.removed = [...(data.board.removed || []), index];
@@ -1182,7 +1315,11 @@
     // Guests decide quantities, so ask now if we don't know yet.
     if (!data.partyPlan.guestCount) openFieldPicker('guestCount');
   });
-  if (boardRefreshBtn) boardRefreshBtn.addEventListener('click', () => startBoard({ direction: data.board && data.board.direction, seed: [] }));
+  // New board: a fresh take on the same look; hearted tiles stay.
+  if (boardRefreshBtn) boardRefreshBtn.addEventListener('click', () => startBoard({
+    direction: data.board && data.board.direction,
+    seed: data.board ? data.board.picks.filter((p) => p.saved && p.product) : [],
+  }));
   const hasLooks = () => !!(data.directions && data.directions.looks && data.directions.looks.length);
   const boardBackBtn = $('#board-back');
   if (boardBackBtn) boardBackBtn.addEventListener('click', () => {
@@ -2012,6 +2149,8 @@
     if (data.directions) renderDirections();
     if (data.board) renderBoard();
     renderCart();
+    saveData(data); // files a party saved before My Parties existed
+    renderMyParties();
 
     // Restore chat transcript (the agent's API context was rebuilt from it in `state`)
     if (data.chatHistory && data.chatHistory.length > 0) {

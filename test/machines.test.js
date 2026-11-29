@@ -180,3 +180,49 @@ test('cart: per-guest items scale with the guest count; others keep their quanti
   assert.equal(M.scaleForGuests(lines, null), lines, 'unknown guests: unchanged');
   assert.deepEqual(M.scaleForGuests(lines, 10).map((l) => l.quantity), [1, 1]);
 });
+
+test('parties: titles, status, snapshots and newest-first list', () => {
+  assert.equal(M.partyTitle({ partyPlan: { honoreeName: 'Maya', honoreeAge: 5, eventType: 'Birthday' } }), "Maya's 5th");
+  assert.equal(M.partyTitle({ partyPlan: { honoreeName: 'Aarav', honoreeAge: 1, eventType: '1st birthday' } }), "Aarav's 1st");
+  assert.equal(M.partyTitle({ partyPlan: { honoreeName: 'Sam', honoreeAge: 65, eventType: 'Retirement' } }), "Sam's Retirement");
+  assert.equal(M.partyTitle({ partyPlan: { eventType: 'Baby shower' } }), 'Baby shower');
+  assert.equal(M.partyTitle({ partyPlan: {}, directions: { text: 'golf retirement for my dad, about 40 people coming' } }), 'golf retirement for my dad, about 40 pe…');
+  assert.equal(M.partyTitle({}), 'Untitled party');
+  assert.equal(M.partyTitle({ partyPlan: { honoreeName: 'Ana', honoreeAge: 22, eventType: 'Birthday' } }), "Ana's 22nd");
+  assert.equal(M.partyTitle({ partyPlan: { honoreeName: 'Ben', honoreeAge: 13, eventType: 'Birthday' } }), "Ben's 13th");
+
+  const cart = M.normalizeCart([{ item_name: 'a', product: { price: 25 } }, { item_name: 'b', product: { price: 10 }, quantity: 2 }]);
+  assert.equal(M.partyStatus({ partyBucket: cart }), '2 items in cart · $45.00');
+  assert.equal(M.partyStatus({ partyBucket: [], board: { theme: { name: 'Country Club' }, picks: [{ product: {} }, { product: null }] } }), 'Country Club · 1 products');
+  assert.equal(M.partyStatus({ directions: { looks: [1] }, savedLooks: [1] }), 'Picking a look · 1 saved');
+
+  assert.equal(M.partyHasContent(M.emptyParty()), false);
+  assert.equal(M.partyHasContent({ directions: { looks: [1] } }), true);
+
+  const d = { currentPartyId: 'p1', ...M.emptyParty(), partyBucket: cart };
+  const snap = M.snapshotParty(d, 100);
+  d.partyBucket.push('mutated');
+  assert.equal(snap.partyBucket.length, 2, 'snapshot is a copy');
+  const list = M.upsertParty(M.upsertParty([], { id: 'p2', updatedAt: 50 }), snap);
+  assert.deepEqual(list.map((p) => p.id), ['p1', 'p2']);
+  assert.deepEqual(M.upsertParty(list, { id: 'p2', updatedAt: 200 }).map((p) => p.id), ['p2', 'p1'], 'no duplicates, newest first');
+});
+
+test('journey: reset jumps to a stage (restoring a saved party) and is logged', () => {
+  const j = M.createJourney();
+  const seen = [];
+  j.subscribe((s, t) => seen.push([s, t.event]));
+  j.reset('board', 'OPEN_PARTY');
+  assert.equal(j.state, 'board');
+  assert.deepEqual(seen, [['board', 'OPEN_PARTY']]);
+  assert.equal(j.history.at(-1).event, 'OPEN_PARTY');
+  assert.throws(() => j.reset('nowhere'));
+});
+
+test('parties: a party left at Home reopens at its furthest step', () => {
+  const look = { looks: [1] };
+  assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'home', directions: look, partyBucket: [{ product: {} }] }).stage, 'cart');
+  assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'home', directions: look, board: { picks: [1] } }).stage, 'board');
+  assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'home', directions: look }).stage, 'directions');
+  assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'board', partyBucket: [{ product: {} }] }).stage, 'board', 'a real stage wins');
+});

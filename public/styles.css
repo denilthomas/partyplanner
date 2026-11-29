@@ -3381,3 +3381,23 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
    CART — guests & budget rows on top
    ══════════════════════════════════════ */
 .cart-plan { margin-bottom: 14px; }
+
+/* ══════════════════════════════════════
+   MY PARTIES + hearts
+   ══════════════════════════════════════ */
+.my-parties { margin-top: 26px; }
+.my-parties-title { font-family: 'Fraunces', Georgia, serif; font-size: 1.15rem; font-weight: 600; margin: 0 0 10px; }
+.parties-list { display: grid; gap: 10px; }
+.party-row { display: flex; align-items: stretch; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.party-open { flex: 1; display: grid; gap: 2px; padding: 12px 14px; text-align: left; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.party-title { font-weight: 600; }
+.party-status { font-size: 0.85rem; color: var(--text-light); }
+.party-go { font-size: 0.85rem; font-weight: 600; margin-top: 4px; }
+.party-remove { border: 0; background: none; color: var(--text-light); padding: 0 14px; font: inherit; cursor: pointer; }
+.party-remove.asking { color: var(--danger, #b4533c); font-weight: 600; }
+
+.heart { border: 0; background: rgba(255, 255, 255, 0.92); width: 32px; height: 32px; border-radius: 50%; font-size: 1.05rem; line-height: 1; cursor: pointer; color: var(--text); }
+.heart.on { color: var(--danger, #b4533c); }
+.look-head .heart { background: var(--surface-2); flex: 0 0 auto; }
+.board-heart { position: absolute; top: 8px; left: 8px; width: 28px; height: 28px; font-size: 0.95rem; }
+.looks-section { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-light); margin-top: 4px; }

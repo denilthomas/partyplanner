@@ -52,6 +52,18 @@
       return true;
     }
 
+    // Jump straight to a stage, outside the transition table. Only for
+    // restoring a saved party; logged like a transition so history stays honest.
+    function reset(to, reason) {
+      if (!def.states[to]) throw new Error(`[${def.id}] unknown state "${to}"`);
+      const from = current;
+      current = to;
+      const event = reason || 'RESET';
+      history.push({ from, event, to, at: Date.now() });
+      if (history.length > 50) history.shift();
+      listeners.forEach((fn) => fn(current, { from, event }));
+    }
+
     return {
       id: def.id,
       def,
@@ -59,6 +71,7 @@
       events,
       can,
       send,
+      reset,
       history,
       subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     };
@@ -129,6 +142,80 @@
   }
 
   function createJourney(initial) { return createMachine(JOURNEY, initial); }
+
+  // ══════════════════════════════════════
+  //  My Parties — each celebration saved on its own
+  // ══════════════════════════════════════
+  //
+  //  The app works on one party at a time (the "working copy": partyPlan,
+  //  directions, board, partyBucket, stage, savedLooks). Every save also files
+  //  a snapshot of it in `parties`, so switching parties is: file the current
+  //  one, copy the other in.
+
+  const PARTY_FIELDS = ['partyPlan', 'directions', 'board', 'partyBucket', 'stage', 'savedLooks'];
+
+  function emptyParty() {
+    return { partyPlan: emptyPlan(), directions: null, board: null, partyBucket: [], stage: 'home', savedLooks: [] };
+  }
+
+  function partyHasContent(p) {
+    return !!(p && ((p.directions && p.directions.looks && p.directions.looks.length)
+      || (p.board && p.board.picks && p.board.picks.length)
+      || (p.partyBucket && p.partyBucket.length)
+      || (p.savedLooks && p.savedLooks.length)));
+  }
+
+  // Where a party picks up again: the stage it was left in, but never Home —
+  // walking back to Home to start another party doesn't mean this one is done.
+  function partyStage(d) {
+    if (d.stage && d.stage !== 'home') return d.stage;
+    if (d.partyBucket && d.partyBucket.length) return 'cart';
+    if (d.board && d.board.picks && d.board.picks.length) return 'board';
+    if (d.directions && d.directions.looks && d.directions.looks.length) return 'directions';
+    return 'home';
+  }
+
+  function snapshotParty(d, now) {
+    const snap = { id: d.currentPartyId, updatedAt: now || Date.now() };
+    PARTY_FIELDS.forEach((k) => { snap[k] = d[k] == null ? emptyParty()[k] : JSON.parse(JSON.stringify(d[k])); });
+    snap.stage = partyStage(d);
+    return snap;
+  }
+
+  // Newest first; replaces the party with the same id.
+  function upsertParty(list, snap) {
+    return [snap, ...(list || []).filter((p) => p.id !== snap.id)].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  function ordinal(n) {
+    const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+
+  // "Maya's 5th" · "Dad's Retirement" · "Baby shower" · what they typed · the look's name
+  function partyTitle(p) {
+    const plan = (p && p.partyPlan) || {};
+    const name = plan.honoreeName && String(plan.honoreeName).trim();
+    const age = parseInt(plan.honoreeAge, 10);
+    if (name && age > 0 && (!plan.eventType || /birthday/i.test(plan.eventType))) return `${name}'s ${ordinal(age)}`;
+    if (name) return `${name}'s ${plan.eventType || 'party'}`;
+    if (plan.eventType) return plan.eventType;
+    const text = p && p.directions && p.directions.text;
+    if (text) return text.length > 40 ? text.slice(0, 39) + '…' : text;
+    if (p && p.board && p.board.theme && p.board.theme.name) return p.board.theme.name;
+    return 'Untitled party';
+  }
+
+  // One line on where it stands, e.g. "6 items in cart · $79.00"
+  function partyStatus(p) {
+    const n = (p.partyBucket || []).length;
+    if (n) return `${n} item${n === 1 ? '' : 's'} in cart · $${subtotal(p.partyBucket).toFixed(2)}`;
+    const k = p.board && p.board.picks ? p.board.picks.filter((x) => x.product).length : 0;
+    if (k) return `${(p.board.theme && p.board.theme.name) || 'Board'} · ${k} products`;
+    const saved = (p.savedLooks || []).length;
+    if (p.directions && p.directions.looks && p.directions.looks.length) return `Picking a look${saved ? ` · ${saved} saved` : ''}`;
+    return saved ? `${saved} saved look${saved === 1 ? '' : 's'}` : 'Just started';
+  }
 
   // ══════════════════════════════════════
   //  Plan
@@ -331,6 +418,7 @@
 
   return {
     createMachine,
+    PARTY_FIELDS, emptyParty, partyHasContent, snapshotParty, upsertParty, partyTitle, partyStatus,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,
     normalizeLine, normalizeCart, scaleForGuests, lineTotal, subtotal, toCheckoutItems, findLineByName, budgetStatus,
