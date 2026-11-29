@@ -447,7 +447,7 @@ const BOARD_PLANNER_SYSTEM = [
   '- 2-3 pieces with shot "setup": products sellers photograph as a styled party scene, such as a balloon garland arch kit, a backdrop banner or backdrop with stand, or a table decoration set. These are the big inspiration shots.',
   '- 5-7 pieces with shot "detail": close-up items such as paper plates, napkins, cups, cake topper, centerpiece or bud vases, favor bags, straws or a small sign.',
   '- Cover the wall or entrance, the table and the small accents; do not repeat the same kind of item.',
-  '- search_query: plain shopping words a Target/Walmart/Amazon search would match, always including the color words from the palette (e.g. "sage green and cream balloon garland arch kit", "pink gingham paper napkins").',
+  '- search_query: 3-6 plain shopping words a Target/Walmart/Amazon search would match: the main color plus the item (e.g. "sage green balloon garland kit", "pink gingham paper napkins"). Do not stack several colors or niche adjectives; overly specific queries find nothing.',
   '- The motif appears on at most 3 pieces; the rest are solid or simple patterns in the palette, so the board feels styled, not themed-to-death.',
   '- Never include food.',
   '',
@@ -519,11 +519,29 @@ function boardCandidate(candidates, piece = {}, used = new Set()) {
   return c;
 }
 
-async function findBoardProduct(piece, used) {
-  const q = piece.search_query || piece.item_name;
-  let c = boardCandidate(await searchProducts(q, 5), piece, used);
-  if (!c) c = boardCandidate(await searchKits(q, 3), piece, used);
-  return c;
+// Planner queries can be too specific ("sage green and cream golf ball
+// confetti table scatter") and find nothing at our stores. On a miss, retry
+// with fewer words: without color words, then just the item name.
+const COLOR_WORDS = /\b(and|pastel|metallic|matte|light|dark|deep|soft|muted|dusty|sage|cream|ivory|ecru|beige|tan|sand|champagne|gold|golden|silver|rose|blush|pink|red|coral|peach|orange|terracotta|rust|yellow|mustard|butter|green|emerald|forest|olive|mint|teal|turquoise|blue|navy|powder|baby|lavender|lilac|purple|plum|burgundy|maroon|brown|black|white|gray|grey|neutral|neutrals)\b/gi;
+
+function queryLadder(piece) {
+  const first = String(piece.search_query || piece.item_name || '').trim();
+  const plain = first.replace(COLOR_WORDS, ' ').replace(/\s+/g, ' ').trim();
+  const name = String(piece.item_name || '').trim();
+  return [...new Set([first, plain, name].filter((q) => q && q.split(' ').length >= 1))];
+}
+
+async function findBoardProduct(piece, used, misses) {
+  const tried = [];
+  for (const q of queryLadder(piece)) {
+    tried.push(q);
+    const c = boardCandidate(await searchProducts(q, 5), piece, used);
+    if (c) return c;
+  }
+  const kit = boardCandidate(await searchKits(piece.item_name || tried[0], 3), piece, used);
+  if (kit) return kit;
+  if (misses) misses.push({ item: piece.item_name, tried });
+  return null;
 }
 
 // Streams newline-delimited JSON so the phone can paint as results land:
@@ -572,9 +590,10 @@ app.post('/api/moodboard', async (req, res) => {
   let subtotal = 0;
   let tFirst = null;
   const used = new Set();
+  const misses = [];
   await Promise.all(pieces.map(async (piece, index) => {
     let c = null;
-    try { c = await findBoardProduct(piece, used); } catch (err) { console.error('[moodboard] search failed:', err.message); }
+    try { c = await findBoardProduct(piece, used, misses); } catch (err) { console.error('[moodboard] search failed:', err.message); }
     const quantity = Math.max(1, Math.min(20, parseInt(piece.quantity, 10) || 1));
     const line_total = c ? +(c.price * quantity).toFixed(2) : 0;
     subtotal += line_total;
@@ -603,7 +622,8 @@ app.post('/api/moodboard', async (req, res) => {
       } catch (err) { console.error('[moodboard] full image failed:', err.message); }
     }
   }));
-  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0 };
+  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: pieces.length - misses.length, of: pieces.length };
+  if (misses.length) console.log('[moodboard] no product for', JSON.stringify(misses));
   console.log('[moodboard] timings', JSON.stringify(timings));
   send({ type: 'done', subtotal: +subtotal.toFixed(2), budget: plan.budget || null, timings });
   res.end();
@@ -615,5 +635,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED };
+app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct };
 module.exports = app;

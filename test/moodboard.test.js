@@ -53,6 +53,7 @@ before(async () => {
       const q = JSON.parse(init.body).q;
       serperQueries.push(q);
       if (q.includes('tablecloth')) return new Response(JSON.stringify({ shopping: [] }), { status: 200 });
+      if (q.includes('golf') && /green|cream/.test(q)) return new Response(JSON.stringify({ shopping: [] }), { status: 200 });
       return new Response(JSON.stringify({ shopping: [
         { title: `${q} no photo`, price: '$9.99', source: 'Walmart', link: 'https://example.com/x' },
         { title: `${q} A`, price: '$12.99', source: 'Amazon.com', link: `https://example.com/${encodeURIComponent(q)}/a`, imageUrl: 'https://img.example.com/a.jpg' },
@@ -125,6 +126,22 @@ test('exact product page: found from the photo lookup, never a search or categor
   assert.deepEqual(found, { image: 'https://img.example.com/a-full.jpg', link: 'https://www.amazon.com/Pastel-Garland/dp/B0ABC123' });
   const miss = await findListing('bunny print paper plates pastel A', 'Amazon'); // only a different product comes back
   assert.deepEqual(miss, { image: '', link: '' });
+});
+
+test('a piece with no results retries with simpler wording before giving up', async () => {
+  const { queryLadder, findBoardProduct } = require('../server.js')._board;
+  assert.deepEqual(queryLadder({ item_name: 'golf ball favor bags', search_query: 'sage green and cream golf ball favor bags' }),
+    ['sage green and cream golf ball favor bags', 'golf ball favor bags']);
+
+  const before = serperQueries.length;
+  const c = await findBoardProduct({ item_name: 'golf tee table scatter', search_query: 'emerald green golf tee table scatter' }, new Set(), []);
+  assert.equal(c.name, 'golf tee table scatter A', 'second rung (no colors) found it');
+  assert.deepEqual(serperQueries.slice(before), ['emerald green golf tee table scatter', 'golf tee table scatter']);
+
+  const misses = [];
+  assert.equal(await findBoardProduct({ item_name: 'gingham tablecloth', search_query: 'blue gingham plastic tablecloth' }, new Set(), misses), null);
+  assert.equal(misses.length, 1);
+  assert.deepEqual(misses[0].tried, ['blue gingham plastic tablecloth', 'gingham plastic tablecloth', 'gingham tablecloth']);
 });
 
 test('store names are clean', () => {
