@@ -62,7 +62,7 @@ test('home: the whole plan and "Design my theme" fit on one phone screen', async
     rows: document.querySelector('#plan-cards').getBoundingClientRect().height,
   }));
   assert.ok(m.btn <= m.sheetTop, `Design button bottom ${m.btn} is above the sheet peek ${m.sheetTop} without scrolling`);
-  assert.ok(m.rows <= 300, `5 rows are compact (${m.rows}px)`);
+  assert.ok(m.rows <= 360, `6 rows are compact (${m.rows}px)`);
   assert.equal((await h.hitTarget(page, '#design-theme-btn')).ok, true);
   await page.close();
 });

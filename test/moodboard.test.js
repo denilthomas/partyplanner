@@ -55,9 +55,9 @@ before(async () => {
       if (q.includes('tablecloth')) return new Response(JSON.stringify({ shopping: [] }), { status: 200 });
       return new Response(JSON.stringify({ shopping: [
         { title: `${q} no photo`, price: '$9.99', source: 'Walmart', link: 'https://example.com/x' },
-        { title: `Personalized ${q}`, price: '$19.99', source: 'Etsy - PopFestCo', link: 'https://example.com/c', imageUrl: 'https://img.example.com/c.jpg' },
         { title: `${q} A`, price: '$12.99', source: 'Amazon.com', link: `https://example.com/${encodeURIComponent(q)}/a`, imageUrl: 'https://img.example.com/a.jpg' },
         { title: `${q} B`, price: '$24.50', source: 'Target', link: `https://example.com/${encodeURIComponent(q)}/b`, imageUrl: 'https://img.example.com/b.jpg' },
+        { title: `Personalized ${q}`, price: '$19.99', source: 'Etsy - PopFestCo', link: 'https://example.com/c', imageUrl: 'https://img.example.com/c.jpg' },
       ] }), { status: 200 });
     }
     return realFetch(url, init);
@@ -102,13 +102,36 @@ test('streams a board of real products: theme first, then one pick per piece', a
   assert.ok(lines.at(-1).timings.total_ms >= 0);
 });
 
-test('store names are clean and personalized listings are skipped', () => {
+test('store names are clean', () => {
   const { retailerName, titleOverlap } = require('../mcp-servers/serper-search');
   assert.equal(retailerName('Etsy - PopFestCo'), 'Etsy');
   assert.equal(retailerName('Amazon.com - Seller'), 'Amazon');
   assert.equal(retailerName('Walmart - Olexman'), 'Walmart');
   assert.ok(titleOverlap('Pastel Balloon Garland Arch Kit 120 pcs', 'pastel balloon garland arch kit') >= 0.6);
   assert.ok(titleOverlap('Dinosaur napkins 20 pack', 'bunny paper plates') < 0.6);
+});
+
+test('personalized listings are kept and tagged; name and age reach the planner', async () => {
+  const { boardCandidate, PERSONALIZED, BOARD_PLANNER_SYSTEM } = require('../server.js')._board;
+  const banner = { name: 'Personalized Sage Green Happy Birthday Banner', price: 22, retailer: 'Etsy', image: 'p', url: 'https://etsy.com/l/9' };
+  assert.equal(boardCandidate([banner], {}, new Set()), banner, 'not filtered out');
+  assert.ok(PERSONALIZED.test(banner.name));
+  assert.ok(!PERSONALIZED.test('Sage Green Paper Plates 24ct'));
+  assert.match(BOARD_PLANNER_SYSTEM, /PERSONALIZED PIECES/);
+  assert.doesNotMatch(BOARD_PLANNER_SYSTEM, /Never include food, or custom/);
+
+  const before = anthropicCalls.length;
+  const r = await realFetch(`${base}/api/moodboard`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ plan: { eventType: 'Birthday', themePreference: 'garden bunny', honoreeName: 'Aarav', honoreeAge: 4, partyDate: '2027-01-16' } }),
+  });
+  const lines = (await r.text()).trim().split('\n').map((l) => JSON.parse(l));
+  const msg = anthropicCalls[before].messages[0].content;
+  assert.match(msg, /For: Aarav/);
+  assert.match(msg, /Turning: 4/);
+  assert.match(msg, /Party date: 2027-01-16/);
+  const picks = lines.filter((l) => l.type === 'pick').map((l) => l.pick);
+  assert.ok(picks.every((p) => typeof p.personalized === 'boolean'));
 });
 
 test('licensed pieces come only from big stores; the planner is told to keep the franchise', async () => {

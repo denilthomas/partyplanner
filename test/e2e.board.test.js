@@ -119,6 +119,29 @@ test('a full-size photo replaces the thumbnail, and the chat button stays off th
   await page.close();
 });
 
+test('optional name, age and date: shown on the plan and sent with the board', async () => {
+  const { page, calls } = await openBoardApp();
+  await h.fillPlan(page);
+  const rowValue = () => page.$eval('#plan-cards .pp-row[data-field="details"] .pp-row-value', (e) => e.textContent);
+  assert.equal(await rowValue(), 'Optional');
+  assert.equal(await page.$eval('#design-theme-btn', (b) => b.disabled), false, 'details are not required');
+
+  await h.tap(page, '#plan-cards .pp-row[data-field="details"]');
+  await page.waitForSelector('#field-picker:not(.hidden) .pp-details');
+  await page.evaluate(() => {
+    const set = (key, v) => { const i = document.querySelector(`.pp-details input[data-key="${key}"]`); i.value = v; i.dispatchEvent(new Event('change')); };
+    set('honoreeName', '  Aarav '); set('honoreeAge', '4'); set('partyDate', '2027-01-16');
+  });
+  await h.tap(page, '#field-picker-done');
+  assert.equal(await rowValue(), 'Aarav · turning 4 · Jan 16');
+
+  await h.tap(page, '#design-theme-btn');
+  await h.waitFor(page, () => document.body.dataset.stage === 'board');
+  const plan = calls.find((c) => c.path === '/api/moodboard').body.plan;
+  assert.deepEqual([plan.honoreeName, plan.honoreeAge, plan.partyDate], ['Aarav', 4, '2027-01-16']);
+  await page.close();
+});
+
 test('board survives a reload', async () => {
   const { page } = await openBoardApp();
   await buildBoard(page);

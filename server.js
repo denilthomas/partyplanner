@@ -449,7 +449,12 @@ const BOARD_PLANNER_SYSTEM = [
   '- Cover the wall or entrance, the table and the small accents; do not repeat the same kind of item.',
   '- search_query: plain shopping words a Target/Walmart/Amazon search would match, always including the color words from the palette (e.g. "sage green and cream balloon garland arch kit", "pink gingham paper napkins").',
   '- The motif appears on at most 3 pieces; the rest are solid or simple patterns in the palette, so the board feels styled, not themed-to-death.',
-  '- Never include food, or custom/personalized items, and never put words like "custom" or "personalized" in a search_query.',
+  '- Never include food.',
+  '',
+  'PERSONALIZED PIECES',
+  '- Personalized items (a name or age banner, a "Happy 4th Birthday" sign, a custom cake topper) are often the centerpiece of a kid\'s party.',
+  '- When the plan gives a name or an age, include 1-2 personalized pieces, usually the banner or sign and/or the cake topper. Set personalized true and include "personalized" plus the palette colors in their search_query (e.g. "personalized sage green happy birthday banner"). Do not put the actual name in the search_query.',
+  '- Without a name or age, include at most 1 personalized piece, and only if it clearly fits.',
   '',
   'LICENSED THEMES',
   '- If the theme names a character or franchise (e.g. Paw Patrol, Bluey, Frozen, Spider-Man), build it with OFFICIAL licensed party supplies, which big stores sell: keep the franchise name in the theme name (e.g. "Paw Patrol Pup Party"), use it as the signature_motif, and use the franchise colors for the palette.',
@@ -481,6 +486,7 @@ const BOARD_TOOL = {
             search_query: { type: 'string' },
             quantity: { type: 'integer', minimum: 1 },
             licensed: { type: 'boolean', description: 'true when this piece carries the licensed character/franchise the user asked for' },
+            personalized: { type: 'boolean', description: 'true for a piece made with the name/age (banner, sign, cake topper)' },
           },
           required: ['item_name', 'bucket', 'shot', 'search_query'],
         },
@@ -493,8 +499,9 @@ const BOARD_TOOL = {
 
 // The top search result that has a photo — a tile without an image can't
 // be on the board. Search order is already relevance order.
-// Personalized listings ("Happy Birthday Sheppard") can't be bought as shown.
-const CUSTOM_ITEM = /\b(custom(i[sz]ed|izable)?|personali[sz]ed|personali[sz]able|your (name|text|photo)|any (name|age)|monogram(med)?|name banner|made to order)\b/i;
+// Personalized listings ("Happy Birthday Sheppard") are welcome: they are
+// often the centerpiece. We tag them so the app can treat them differently.
+const PERSONALIZED = /\b(custom(i[sz]ed|izable)?|personali[sz]ed|personali[sz]able|your (name|text|photo)|any (name|age)|monogram(med)?|name banner|made to order)\b/i;
 
 // Licensed pieces only from big stores that sell official merchandise;
 // marketplace sellers are where knock-offs live.
@@ -505,7 +512,7 @@ const LICENSED_STORES = new Set(['Target', 'Walmart', 'Amazon']);
 const listingKey = (c) => (c.url || '').split('?')[0] || String(c.name).toLowerCase().slice(0, 60);
 
 function boardCandidate(candidates, piece = {}, used = new Set()) {
-  const c = candidates.find((c) => c.image && c.price > 0 && !CUSTOM_ITEM.test(c.name)
+  const c = candidates.find((c) => c.image && c.price > 0
     && (!piece.licensed || LICENSED_STORES.has(c.retailer))
     && !used.has(listingKey(c)) && !used.has(String(c.name).toLowerCase().slice(0, 60))) || null;
   if (c) { used.add(listingKey(c)); used.add(String(c.name).toLowerCase().slice(0, 60)); }
@@ -532,7 +539,11 @@ app.post('/api/moodboard', async (req, res) => {
   const t0 = Date.now();
   let board;
   try {
-    const userMsg = `Party plan:\n- Occasion: ${plan.eventType || '(not set)'}\n- Guests: ${plan.guestCount || '(not set)'}\n- Budget: ${plan.budget ? '$' + plan.budget : '(not set)'}\n- Setting: ${plan.setting || '(not set)'}\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
+    const userMsg = `Party plan:\n- Occasion: ${plan.eventType || '(not set)'}\n- Guests: ${plan.guestCount || '(not set)'}\n- Budget: ${plan.budget ? '$' + plan.budget : '(not set)'}\n- Setting: ${plan.setting || '(not set)'}` +
+      (plan.honoreeName ? `\n- For: ${String(plan.honoreeName).slice(0, 40)}` : '') +
+      (plan.honoreeAge ? `\n- Turning: ${parseInt(plan.honoreeAge, 10) || ''}` : '') +
+      (plan.partyDate ? `\n- Party date: ${String(plan.partyDate).slice(0, 10)}` : '') +
+      `\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
     board = await callAgentTool({
       system: BOARD_PLANNER_SYSTEM,
       tool: BOARD_TOOL,
@@ -576,6 +587,7 @@ app.post('/api/moodboard', async (req, res) => {
         bucket: piece.bucket,
         shot: piece.shot || 'detail',
         product: c ? { title: c.name, retailer: c.retailer, link: c.url, price: c.price, thumbnail: c.image } : null,
+        personalized: !!(piece.personalized || (c && PERSONALIZED.test(c.name))),
         quantity,
         line_total,
         reason: '',
@@ -600,5 +612,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { boardCandidate, BOARD_PLANNER_SYSTEM };
+app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED };
 module.exports = app;

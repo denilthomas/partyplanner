@@ -161,3 +161,13 @@ test('journey: mood-board path and its resume rules', () => {
   assert.equal(M.resumeStage('boarding', {}), 'home');
   assert.equal(M.resumeStage('cart', { board, partyBucket: [] }), 'board');
 });
+
+test('plan: optional name, age and date update without touching the theme', () => {
+  const M = require('../public/machines.js');
+  const base = { ...M.emptyPlan(), eventType: 'Birthday', themePreference: 'Boho', theme: { name: 'Boho Bash' } };
+  const { plan, changed, invalidatedTheme } = M.applyPlanUpdate(base, { honoreeName: 'Aarav', honoreeAge: 4, partyDate: '2027-01-16' });
+  assert.deepEqual(changed, ['honoreeName', 'honoreeAge', 'partyDate']);
+  assert.equal(invalidatedTheme, false);
+  assert.equal(plan.theme.name, 'Boho Bash');
+  assert.equal(M.planReadiness(M.emptyPlan()).ready, false, 'details stay optional');
+});

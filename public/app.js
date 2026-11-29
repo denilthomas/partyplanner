@@ -242,6 +242,9 @@
           guestCount: { type: 'number', description: 'Approximate number of people' },
           setting: { type: 'string', enum: ['indoor', 'outdoor', 'both'], description: 'Where the party is held' },
           themePreference: { type: 'string', description: 'Free-text theme or vibe, e.g. "Paw Patrol", "boho muted"' },
+          honoreeName: { type: 'string', description: 'Name of the person the party is for, if mentioned' },
+          honoreeAge: { type: 'number', description: 'Age they are turning, if mentioned' },
+          partyDate: { type: 'string', description: 'Party date as YYYY-MM-DD, if mentioned' },
         },
       },
     },
@@ -531,8 +534,10 @@
     { key: 'guestCount', label: 'People' },
     { key: 'setting', label: 'Indoor / outdoor' },
     { key: 'theme', label: 'Theme' },
+    { key: 'details', label: 'Name, age & date', optional: true },
   ];
-  const FIELD_OF_CHANGE = { eventType: 'eventType', budget: 'budget', guestCount: 'guestCount', setting: 'setting', themePreference: 'theme' };
+  const FIELD_OF_CHANGE = { eventType: 'eventType', budget: 'budget', guestCount: 'guestCount', setting: 'setting', themePreference: 'theme',
+    honoreeName: 'details', honoreeAge: 'details', partyDate: 'details' };
   const fieldPicker = $('#field-picker');
   const fieldPickerBackdrop = $('#field-picker-backdrop');
   let pickerField = null;
@@ -540,6 +545,16 @@
   function fieldValue(key) {
     const plan = data.partyPlan || emptyPlan();
     if (key === 'theme') return M.themeLabel(plan);
+    if (key === 'details') {
+      const parts = [];
+      if (plan.honoreeName) parts.push(plan.honoreeName);
+      if (plan.honoreeAge) parts.push(`turning ${plan.honoreeAge}`);
+      if (plan.partyDate) {
+        const d = new Date(plan.partyDate + 'T12:00:00');
+        if (!isNaN(d)) parts.push(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+      }
+      return parts.length ? parts.join(' · ') : null;
+    }
     const v = plan[key];
     if (v == null || v === '') return null;
     if (key === 'budget') return '$' + v;
@@ -559,7 +574,7 @@
       row.className = 'pp-row';
       row.dataset.field = f.key;
       row.innerHTML = `<span class="pp-row-label">${escapeHtml(f.label)}</span>` +
-        `<span class="pp-row-value${v ? '' : ' empty'}">${escapeHtml(v || 'Choose')}</span>` +
+        `<span class="pp-row-value${v ? '' : ' empty'}">${escapeHtml(v || (f.optional ? 'Optional' : 'Choose'))}</span>` +
         '<span class="pp-row-chev" aria-hidden="true">›</span>';
       if (flash && flash.includes(f.key)) row.classList.add('pp-row-flash');
       row.addEventListener('click', () => openFieldPicker(f.key));
@@ -633,6 +648,28 @@
       if (plan.themePreference && !suggestions.includes(plan.themePreference)) input.value = plan.themePreference;
       input.addEventListener('change', () => { const v = input.value.trim(); if (v) pick({ themePreference: v }); });
       chips.appendChild(input);
+    } else if (pickerField === 'details') {
+      // Optional: who it's for and when. Used for personalized pieces.
+      const form = document.createElement('div');
+      form.className = 'pp-details';
+      const field = (labelText, attrs, key, parse) => {
+        const label = document.createElement('label');
+        label.className = 'pp-detail';
+        label.innerHTML = `<span>${escapeHtml(labelText)}</span>`;
+        const input = document.createElement('input');
+        Object.assign(input, attrs);
+        input.dataset.key = key;
+        input.className = attrs.type === 'text' ? 'pp-text-input' : 'pp-num-input';
+        input.value = plan[key] != null ? plan[key] : '';
+        input.addEventListener('change', () => applyPlanUpdate({ [key]: parse(input.value) }));
+        label.appendChild(input);
+        form.appendChild(label);
+      };
+      field('Name', { type: 'text', placeholder: 'e.g. Aarav', maxLength: 40, autocapitalize: 'words' }, 'honoreeName', (v) => v.trim());
+      field('Age', { type: 'number', placeholder: 'e.g. 4', min: '0', max: '120', inputMode: 'numeric' }, 'honoreeAge',
+        (v) => { const n = parseInt(v, 10); return isNaN(n) ? '' : n; });
+      field('Party date', { type: 'date' }, 'partyDate', (v) => v);
+      chips.replaceWith(form);
     }
   }
 
@@ -1786,7 +1823,8 @@
       const { changed, invalidatedTheme } = applyPlanUpdate(inp, { flash: true });
       const recorded = changed.map(k => {
         const v = data.partyPlan[k];
-        return { eventType: `type=${v}`, budget: `budget=$${v}`, guestCount: `people=${v}`, setting: `setting=${v}`, themePreference: `theme=${v}` }[k];
+        return { eventType: `type=${v}`, budget: `budget=$${v}`, guestCount: `people=${v}`, setting: `setting=${v}`, themePreference: `theme=${v}`,
+          honoreeName: `name=${v}`, honoreeAge: `age=${v}`, partyDate: `date=${v}` }[k];
       });
       const { ready, missing } = M.planReadiness(data.partyPlan);
       return toolResult(tool,

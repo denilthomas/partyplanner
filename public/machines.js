@@ -131,7 +131,8 @@
   // ══════════════════════════════════════
 
   function emptyPlan() {
-    return { eventType: null, budget: null, guestCount: null, setting: null, themePreference: null, theme: null };
+    return { eventType: null, budget: null, guestCount: null, setting: null, themePreference: null, theme: null,
+      honoreeName: null, honoreeAge: null, partyDate: null };
   }
 
   // What the user calls their theme: the designed one if any, else what they asked for.
@@ -163,7 +164,7 @@
   function applyPlanUpdate(plan, fields) {
     const next = { ...emptyPlan(), ...(plan || {}) };
     const changed = [];
-    for (const k of ['eventType', 'budget', 'guestCount', 'setting', 'themePreference']) {
+    for (const k of ['eventType', 'budget', 'guestCount', 'setting', 'themePreference', 'honoreeName', 'honoreeAge', 'partyDate']) {
       if (fields[k] != null && fields[k] !== next[k]) { next[k] = fields[k]; changed.push(k); }
     }
     const invalidatedTheme = !!next.theme && (changed.includes('eventType') || changed.includes('themePreference'));

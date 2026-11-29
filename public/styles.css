@@ -3342,3 +3342,8 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 /* Store tag: one line, never wider than the photo */
 .board-store { max-width: calc(100% - 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #board-sub { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Optional details chooser: name, age, date */
+.pp-details { display: grid; gap: 12px; }
+.pp-detail { display: grid; gap: 6px; font-size: 0.85rem; color: var(--text-light); }
+.pp-detail input { width: 100%; box-sizing: border-box; }
