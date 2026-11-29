@@ -102,6 +102,15 @@ test('streams a board of real products: theme first, then one pick per piece', a
   assert.ok(lines.at(-1).timings.total_ms >= 0);
 });
 
+test('every product gets a link a tap can open', () => {
+  const { productUrl } = require('../mcp-servers/serper-search');
+  assert.equal(productUrl({ link: 'https://www.etsy.com/listing/1', source: 'Etsy' }), 'https://www.etsy.com/listing/1');
+  assert.equal(productUrl({ title: 'Sage Gold Balloon Arch Kit', source: 'Etsy - PopFestCo' }), 'https://www.etsy.com/search?q=Sage%20Gold%20Balloon%20Arch%20Kit');
+  assert.equal(productUrl({ title: 'Plates', source: 'Walmart - Seller', link: '' }), 'https://www.walmart.com/search?q=Plates');
+  assert.equal(productUrl({ title: 'Cups', source: 'Some Shop' }), 'https://www.google.com/search?tbm=shop&q=Cups');
+  assert.match(productUrl({ title: 'x', source: 'Target', link: 'javascript:alert(1)' }), /^https:\/\/www\.target\.com/);
+});
+
 test('store names are clean', () => {
   const { retailerName, titleOverlap } = require('../mcp-servers/serper-search');
   assert.equal(retailerName('Etsy - PopFestCo'), 'Etsy');

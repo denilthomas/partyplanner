@@ -1241,7 +1241,7 @@
     tile.className = 'board-tile' + (hero ? ' board-hero' : '');
     tile.dataset.index = index;
     tile.innerHTML = `
-      <a class="board-img" href="${escapeHtml(prod.link || '#')}" target="_blank" rel="noopener">
+      <a class="board-img"${/^https?:\/\//i.test(prod.link || '') ? ` href="${escapeHtml(prod.link)}" target="_blank" rel="noopener"` : ''}>
         <img src="${escapeHtml(prod.thumbnail || '')}" alt="${escapeHtml(prod.title || p.item_name)}" loading="lazy">
         <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${formatCurrency(prod.price || 0)}</span>
       </a>

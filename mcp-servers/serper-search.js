@@ -35,6 +35,27 @@ function retailerName(source) {
   return key ? RETAILER_NAMES[key] : (source || 'Google Shopping');
 }
 
+// Google Shopping results often come back without the store's link. Without
+// one, a tap goes nowhere, so fall back to searching that exact product on
+// its own store (or on Google Shopping if the store is unknown).
+const STORE_SEARCH = {
+  Amazon: 'https://www.amazon.com/s?k=',
+  Walmart: 'https://www.walmart.com/search?q=',
+  Target: 'https://www.target.com/s?searchTerm=',
+  Etsy: 'https://www.etsy.com/search?q=',
+  Michaels: 'https://www.michaels.com/search?q=',
+  'Hobby Lobby': 'https://www.hobbylobby.com/search/?text=',
+  'Home Depot': 'https://www.homedepot.com/s/',
+};
+
+function productUrl(item) {
+  const link = String(item.link || item.productLink || '').trim();
+  if (/^https?:\/\//i.test(link)) return link;
+  const q = encodeURIComponent(String(item.title || '').slice(0, 120));
+  const base = STORE_SEARCH[retailerName(item.source)];
+  return base ? base + q : `https://www.google.com/search?tbm=shop&q=${q}`;
+}
+
 function isApprovedRetailer(source) {
   if (!source) return false;
   const lower = source.toLowerCase();
@@ -133,7 +154,7 @@ async function searchProducts(query, maxResults = 5) {
     return filtered.slice(0, maxResults).map(item => ({
       name: item.title || '',
       price: item.price ? parseFloat(String(item.price).replace(/[^0-9.]/g, '')) || 0 : 0,
-      url: item.link || '',
+      url: productUrl(item),
       image: item.imageUrl || item.thumbnail || '',
       rating: item.rating || null,
       retailer: retailerName(item.source),
@@ -188,7 +209,7 @@ async function searchKits(query, maxResults = 3) {
     return filtered.slice(0, maxResults).map(item => ({
       name: item.title || '',
       price: item.price ? parseFloat(String(item.price).replace(/[^0-9.]/g, '')) || 0 : 0,
-      url: item.link || '',
+      url: productUrl(item),
       image: item.imageUrl || item.thumbnail || '',
       rating: item.rating || null,
       retailer: retailerName(item.source),
@@ -230,4 +251,4 @@ async function findFullImage(title, retailer) {
   return hit ? hit.imageUrl : '';
 }
 
-module.exports = { searchInspiration, searchProducts, searchKits, findFullImage, retailerName, titleOverlap };
+module.exports = { searchInspiration, searchProducts, searchKits, findFullImage, retailerName, titleOverlap, productUrl };
