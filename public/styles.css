@@ -3401,3 +3401,20 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .look-head .heart { background: var(--surface-2); flex: 0 0 auto; }
 .board-heart { position: absolute; top: 8px; left: 8px; width: 28px; height: 28px; font-size: 0.95rem; }
 .looks-section { font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-light); margin-top: 4px; }
+
+/* ══════════════════════════════════════
+   QUICK QUESTIONS + "Because you said"
+   ══════════════════════════════════════ */
+.ask-title { font-family: 'Fraunces', Georgia, serif; font-size: 1.6rem; font-weight: 600; line-height: 1.2; margin: 8px 0 18px; }
+.ask-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.ask-options .pp-chip { font-size: 1rem; padding: 12px 16px; }
+.ask-label { font-size: 0.85rem; font-weight: 600; color: var(--text-light); margin: 18px 0 8px; }
+.ask-label:first-child { margin-top: 0; }
+.ask-free { display: flex; gap: 8px; margin-top: 16px; }
+.ask-free input { flex: 1; }
+.ask-footer .btn { flex: 1; justify-content: center; text-align: center; }
+
+.because { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
+.because-label { width: 100%; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-light); }
+.because-chip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+.because-chip.fixed { background: var(--surface-2); cursor: default; }

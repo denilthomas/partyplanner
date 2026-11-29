@@ -89,6 +89,27 @@
   </div>
 
   <!-- ═══════════════════════════════════
+       QUICK QUESTIONS: one per screen, each skippable
+       ═══════════════════════════════════ -->
+  <div id="ask-screen" class="fullscreen-overlay hidden">
+    <div class="fs-header">
+      <button class="fs-back" id="ask-back" aria-label="Back">&larr;</button>
+      <div class="fs-titles">
+        <span class="fs-title" id="ask-occasion"></span>
+        <span class="fs-sub" id="ask-progress"></span>
+      </div>
+    </div>
+    <div class="fs-body">
+      <h2 class="ask-title" id="ask-title"></h2>
+      <div id="ask-body" class="ask-body"></div>
+    </div>
+    <div class="fs-footer ask-footer">
+      <button class="btn btn-secondary" id="ask-skip">Skip</button>
+      <button class="btn btn-primary hidden" id="ask-next">Next</button>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════
        DIRECTIONS: 3 looks to pick from (each a mini board of real products)
        ═══════════════════════════════════ -->
   <div id="directions-screen" class="fullscreen-overlay hidden">
@@ -100,6 +121,7 @@
       </div>
     </div>
     <div class="fs-body">
+      <div id="because" class="because hidden"></div>
       <div id="directions-list" class="directions-list"></div>
     </div>
   </div>

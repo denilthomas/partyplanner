@@ -53,7 +53,7 @@ test('Continue reopens a party exactly where it was left, and survives a reload'
   await h.tap(page, '#cart-back');
   assert.equal(await h.text(page, '#board-title'), 'Country Club Classic', 'its own board');
   await h.tap(page, '#board-back');
-  assert.equal(await h.text(page, '#directions-sub'), 'For: Retirement', 'its own looks');
+  assert.equal(await page.$eval('#because .because-chip', (e) => e.textContent), 'Retirement', 'its own looks and answers');
 
   await h.tap(page, '#directions-back');
   await page.$$eval('#parties-list .party-open', (bs) => bs.find((b) => b.textContent.includes('Baby shower')).click());

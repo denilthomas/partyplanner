@@ -163,8 +163,18 @@ async function startLooks(page, occasion = 'Retirement', { typed = false } = {})
       c.click();
     }, occasion);
   }
-  await waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelectorAll('.look-card').length === 3
+  await skipQuestions(page);
+  await waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelectorAll('.look-card').length >= 3
     && !document.querySelector('.look-card .board-skel'));
+}
+
+// Tap Skip through any quick questions until the looks start loading.
+async function skipQuestions(page) {
+  for (let i = 0; i < 6; i++) {
+    const s = await page.evaluate(() => document.body.dataset.stage);
+    if (s !== 'asking') return;
+    await page.$eval('#ask-skip', (b) => b.click());
+  }
 }
 
 // Looks → tap one → wait for the full board to finish.
@@ -186,4 +196,4 @@ async function launch() {
   return puppeteer.launch({ headless: true, executablePath: findChrome(), args: ['--no-sandbox'] });
 }
 
-module.exports = { startServer, openApp, launch, ready, stage, visible, text, startLooks, pickLook, reachCart, waitFor, tap, hitTarget, looksStream, boardStream, FIXTURES, PX };
+module.exports = { startServer, openApp, launch, ready, stage, visible, text, startLooks, skipQuestions, pickLook, reachCart, waitFor, tap, hitTarget, looksStream, boardStream, FIXTURES, PX };

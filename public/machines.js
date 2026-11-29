@@ -81,7 +81,9 @@
   //  Journey: home → directing → directions → boarding → board → cart
   // ══════════════════════════════════════
   //
-  //  home        "What are we celebrating?" — one line, nothing else required
+  //  home        "What are we celebrating?" — one line or an occasion chip
+  //  asking      2-4 quick tap questions (who, what they're into / the feel,
+  //              name & age, where & how many) — each one skippable
   //  directing   waiting for 3 looks (plan details are read from the words)
   //  directions  pick a look by looking at it (3 mini boards)
   //  boarding    the chosen look grows into a full board
@@ -95,9 +97,10 @@
     id: 'journey',
     initial: 'home',
     states: {
-      home:       { on: { DESCRIBE: 'directing', OPEN_CART: 'cart' } },
+      home:       { on: { ASK: 'asking', DESCRIBE: 'directing', OPEN_CART: 'cart' } },
+      asking:     { on: { DESCRIBE: 'directing', BACK: (p) => (p.hasDirections ? 'directions' : 'home') } },
       directing:  { on: { DIRECTIONS_READY: 'directions', FAILED: 'directions', BACK: 'home' } },
-      directions: { on: { BACK: 'home', DESCRIBE: 'directing', PICK: 'boarding', OPEN_CART: 'cart' } },
+      directions: { on: { BACK: 'home', DESCRIBE: 'directing', ASK: 'asking', PICK: 'boarding', OPEN_CART: 'cart' } },
       boarding:   { on: { BOARD_READY: 'board', FAILED: 'board', BACK: (p) => (p.hasDirections ? 'directions' : 'home') } },
       board:      { on: { BACK: (p) => (p.hasDirections ? 'directions' : 'home'), DESIGN_BOARD: 'boarding', ADD_TO_CART: 'cart', OPEN_CART: 'cart', DESCRIBE: 'directing' } },
       cart:       { on: { BACK: (p) => (p.hasBoard ? 'board' : 'home'), CHECKOUT: 'home', HOME: 'home', DESCRIBE: 'directing' } },
@@ -107,6 +110,7 @@
   // Which DOM surface each stage shows. Exactly one is visible at a time.
   const STAGE_SURFACE = {
     home: 'landing-overlay',
+    asking: 'ask-screen',
     directing: 'directions-screen',
     directions: 'directions-screen',
     boarding: 'board-screen',
@@ -117,6 +121,7 @@
   // Human/agent-readable description of each stage.
   const STAGE_DESCRIPTION = {
     home: 'telling us what they are celebrating',
+    asking: 'answering a few quick questions (who it is for, what they are into or the feel, where and how many)',
     directing: 'waiting while 3 looks are put together',
     directions: 'choosing between 3 looks (each a small board of real products)',
     boarding: 'waiting while the chosen look grows into a full board of real products',
@@ -136,12 +141,150 @@
       case 'board':
       case 'boarding': return hasBoard ? 'board' : (hasDirections ? 'directions' : 'home');
       case 'directions':
-      case 'directing': return hasDirections ? 'directions' : 'home';
+      case 'directing':
+      case 'asking': return hasDirections ? 'directions' : 'home';
       default: return 'home';
     }
   }
 
   function createJourney(initial) { return createMachine(JOURNEY, initial); }
+
+  // ══════════════════════════════════════
+  //  Quick questions — what we need to know before showing looks
+  // ══════════════════════════════════════
+  //
+  //  answers: { occasion, who, into, feel, name, age, where, size }
+  //  Which questions come next depends on the answers so far. Every question
+  //  can be skipped (its answer becomes 'skip'). Wording never assumes the
+  //  person's gender or relationship.
+
+  // Presets for occasion chips (the user's own words stay as the occasion).
+  const OCCASION_DEFAULTS = {
+    '1st birthday': { who: 'little', age: 1 },
+  };
+
+  const QUESTIONS = {
+    who: {
+      title: "Who's it for?",
+      options: [
+        { label: 'A little one (1–4)', value: 'little' },
+        { label: 'A kid (5–12)', value: 'kid' },
+        { label: 'A teen', value: 'teen' },
+        { label: 'A grown-up', value: 'adult' },
+      ],
+    },
+    into: {
+      title: 'What are they into right now?',
+      options: ['Dinosaurs', 'Unicorns', 'Space', 'Trucks & cars', 'Animals', 'Princesses', 'Superheroes', 'Mermaids', 'Paw Patrol', 'Bluey', 'Frozen', 'Sports']
+        .map((l) => ({ label: l, value: l })).concat([{ label: 'Not sure, surprise me', value: 'surprise' }]),
+      free: 'Something else…',
+    },
+    feel: {
+      title: 'What feel are you going for?',
+      options: [
+        { label: 'Elegant & classy', value: 'elegant and classy' },
+        { label: 'Fun & colorful', value: 'fun and colorful' },
+        { label: 'Soft & pastel', value: 'soft pastel' },
+        { label: 'Rustic & cozy', value: 'rustic and cozy' },
+        { label: 'Modern & simple', value: 'modern and simple' },
+        { label: 'Traditional / cultural', value: 'traditional or cultural' },
+        { label: 'Not sure, surprise me', value: 'surprise' },
+      ],
+      free: 'Something else…',
+    },
+    star: { title: "Who's the star?", form: ['name', 'age'] },
+    where: {
+      title: 'Where, and about how many?',
+      form: ['where', 'size'],
+      whereOptions: [
+        { label: 'Home, indoors', value: 'indoor' },
+        { label: 'Backyard / outdoors', value: 'outdoor' },
+        { label: 'A venue', value: 'venue' },
+      ],
+      sizeOptions: [
+        { label: 'Under 15', value: 10 },
+        { label: '15–30', value: 25 },
+        { label: '30–50', value: 40 },
+        { label: '50+', value: 60 },
+      ],
+    },
+  };
+
+  const isBirthday = (a) => /birthday/i.test(a.occasion || '');
+  const answered = (a, k) => a[k] != null && a[k] !== '';
+
+  // The questions still to ask, in order.
+  function questionsFor(a) {
+    const q = [];
+    const bday = isBirthday(a);
+    if (bday && !answered(a, 'who')) q.push('who');
+    const childish = bday && ['little', 'kid', 'teen'].includes(a.who) && a.age !== 1;
+    if (childish && !answered(a, 'into')) q.push('into');
+    if (!childish && !answered(a, 'feel') && !(bday && !answered(a, 'who'))) q.push('feel');
+    const named = bday || /retire|graduat|anniversar/i.test(a.occasion || '');
+    if (named && !answered(a, 'name') && !answered(a, 'star')) q.push('star');
+    if (!answered(a, 'where') && !answered(a, 'size')) q.push('where');
+    return q;
+  }
+
+  // Apply one answer; 'skip' records that the question was seen.
+  function answer(a, key, value) {
+    const next = { ...a };
+    if (key === 'star') { Object.assign(next, { star: 'done' }, value || {}); return next; }
+    if (key === 'where') { Object.assign(next, value || { where: 'skip', size: 'skip' }); if (!answered(next, 'where')) next.where = 'skip'; return next; }
+    next[key] = value == null ? 'skip' : value;
+    return next;
+  }
+
+  function startAnswers(occasion) {
+    const label = String(occasion || '').trim();
+    return { occasion: label, ...(OCCASION_DEFAULTS[label] || {}) };
+  }
+
+  const WHO_WORDS = { little: 'a little one', kid: 'a kid', teen: 'a teen', adult: 'a grown-up' };
+  const real = (v) => v != null && v !== '' && v !== 'skip' && v !== 'surprise';
+
+  // A plain description for the planner, built only from what was said.
+  function describeAnswers(a) {
+    const parts = [];
+    let head = a.occasion || 'A party';
+    if (real(a.name)) head += ` for ${a.name}`;
+    if (real(a.age)) head += `, turning ${a.age}`;
+    else if (real(a.who)) head += ` (${WHO_WORDS[a.who]})`;
+    parts.push(head);
+    if (real(a.into)) parts.push(`Into: ${a.into}`);
+    if (real(a.feel)) parts.push(`Feel: ${a.feel}`);
+    if (real(a.where)) parts.push({ indoor: 'At home, indoors', outdoor: 'Backyard / outdoors', venue: 'At a venue' }[a.where] || a.where);
+    if (real(a.size)) parts.push(`About ${a.size} people`);
+    return parts.join('. ') + '.';
+  }
+
+  // Plan fields we can fill straight from the answers.
+  function planFromAnswers(a) {
+    const p = {};
+    if (real(a.occasion)) p.eventType = /birthday/i.test(a.occasion) ? 'Birthday' : a.occasion;
+    if (real(a.name)) p.honoreeName = a.name;
+    if (real(a.age)) p.honoreeAge = parseInt(a.age, 10) || null;
+    if (real(a.size)) p.guestCount = parseInt(a.size, 10) || null;
+    if (a.where === 'indoor' || a.where === 'outdoor') p.setting = a.where;
+    if (real(a.into)) p.themePreference = a.into;
+    else if (real(a.feel)) p.themePreference = a.feel;
+    return p;
+  }
+
+  // "Because you said" chips: [{ key, label }] — tap one to change it.
+  function answerChips(a) {
+    const out = [];
+    if (real(a.occasion)) out.push({ key: 'occasion', label: a.occasion });
+    if (real(a.age)) out.push({ key: 'star', label: `${real(a.name) ? a.name + ', ' : ''}turning ${a.age}` });
+    else if (real(a.name)) out.push({ key: 'star', label: a.name });
+    if (real(a.who) && !real(a.age)) out.push({ key: 'who', label: WHO_WORDS[a.who] });
+    if (real(a.into)) out.push({ key: 'into', label: a.into });
+    if (real(a.feel)) out.push({ key: 'feel', label: a.feel });
+    if (real(a.where)) out.push({ key: 'where', label: { indoor: 'indoors', outdoor: 'outdoors', venue: 'at a venue' }[a.where] || a.where });
+    if (real(a.size)) out.push({ key: 'where', label: `~${a.size} people` });
+    return out;
+  }
 
   // ══════════════════════════════════════
   //  My Parties — each celebration saved on its own
@@ -152,10 +295,10 @@
   //  a snapshot of it in `parties`, so switching parties is: file the current
   //  one, copy the other in.
 
-  const PARTY_FIELDS = ['partyPlan', 'directions', 'board', 'partyBucket', 'stage', 'savedLooks'];
+  const PARTY_FIELDS = ['partyPlan', 'answers', 'directions', 'board', 'partyBucket', 'stage', 'savedLooks'];
 
   function emptyParty() {
-    return { partyPlan: emptyPlan(), directions: null, board: null, partyBucket: [], stage: 'home', savedLooks: [] };
+    return { partyPlan: emptyPlan(), answers: {}, directions: null, board: null, partyBucket: [], stage: 'home', savedLooks: [] };
   }
 
   function partyHasContent(p) {
@@ -418,6 +561,7 @@
 
   return {
     createMachine,
+    QUESTIONS, questionsFor, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
     PARTY_FIELDS, emptyParty, partyHasContent, snapshotParty, upsertParty, partyTitle, partyStatus,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,

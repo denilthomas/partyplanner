@@ -29,6 +29,7 @@
       inspirationUrls: [],
       stage: 'home',
       savedLooks: [],
+      answers: {},
       parties: [],
       currentPartyId: null,
     };
@@ -691,18 +692,18 @@
   const homeChatInput = $('#home-chat-input');
   const homeChatSend = $('#home-chat-send');
   const OCCASIONS = ['1st birthday', "Kid's birthday", 'Baby shower', 'Retirement', 'Graduation', 'Anniversary', 'Diwali party', 'Bridal shower'];
+  // A full description ("golf retirement for my dad, 40 people") goes straight
+  // to looks; a word or two ("birthday") gets the quick questions first.
   function sendHomeChat() {
     const text = (homeChatInput.value || '').trim();
     if (!text) { homeChatInput.focus(); return; }
-    startDirections(text);
+    if (text.split(/\s+/).length >= 4) startDirections(text);
+    else startAsking(text);
   }
   if (homeChatSend) homeChatSend.addEventListener('click', sendHomeChat);
   if (homeChatInput) homeChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendHomeChat(); } });
   const occasionsEl = $('#home-occasions');
-  if (occasionsEl) OCCASIONS.forEach((o) => occasionsEl.appendChild(chip(o, false, () => {
-    homeChatInput.value = o;
-    startDirections(o);
-  })));
+  if (occasionsEl) OCCASIONS.forEach((o) => occasionsEl.appendChild(chip(o, false, () => startAsking(o))));
 
   // ══════════════════════════════════════
   //  JOURNEY — one stage → exactly one surface
@@ -711,7 +712,7 @@
   //  home ─DESCRIBE→ directing ─DIRECTIONS_READY→ directions ─PICK→ boarding ─BOARD_READY→ board ─ADD_TO_CART→ cart
   //  (full table + guards in machines.js → JOURNEY)
 
-  const SURFACES = ['landing-overlay', 'directions-screen', 'board-screen', 'cart-screen'];
+  const SURFACES = ['landing-overlay', 'ask-screen', 'directions-screen', 'board-screen', 'cart-screen'];
   const DEBUG = /[?&]debug\b/.test(location.search);
 
   function renderStage(stage) {
@@ -901,6 +902,172 @@
   }
 
   // ══════════════════════════════════════
+  //  QUICK QUESTIONS — one per screen, each skippable
+  // ══════════════════════════════════════
+  //
+  //  asking: which questions come next is decided by M.questionsFor(answers)
+  //  (birthday → who's it for → what they're into OR the feel → name & age →
+  //  where & how many). A tap on a single-choice answer moves on; Skip is
+  //  always there. When nothing is left to ask, the answers become the
+  //  description the looks are built from.
+
+  const askBody = $('#ask-body');
+  const askNext = $('#ask-next');
+  const askSkip = $('#ask-skip');
+  let askHistory = []; // previous answers, for Back
+  let askEditing = false; // came from a "Because you said" chip
+  let askDraft = {};
+  let askRemember = {}; // answers undone by Back, shown as the current choice
+
+  function startAsking(occasion) {
+    if (!journey.can('ASK')) return false;
+    startNewParty();
+    data.answers = M.startAnswers(occasion);
+    askHistory = [];
+    askRemember = {};
+    askEditing = false;
+    journey.send('ASK');
+    if (homeChatInput) homeChatInput.value = '';
+    saveData(data);
+    renderAsk();
+    return true;
+  }
+
+  function applyAnswer(key, value) {
+    askHistory.push(data.answers);
+    data.answers = M.answer(data.answers, key, value);
+    saveData(data);
+    renderAsk();
+  }
+
+  function finishAsking() {
+    const a = data.answers;
+    data.partyPlan = { ...emptyPlan(), ...M.planFromAnswers(a) };
+    saveData(data);
+    startDirections(M.describeAnswers(a), { keepPlan: true });
+  }
+
+  function renderAsk() {
+    const a = data.answers || {};
+    const left = M.questionsFor(a);
+    if (!left.length) return finishAsking();
+    const key = left[0];
+    const q = M.QUESTIONS[key];
+    const step = askHistory.length + 1;
+    $('#ask-occasion').textContent = a.occasion || 'Your party';
+    // "Who's it for?" always leads to one more question (interests or the feel).
+    const total = step + left.length - 1 + (key === 'who' ? 1 : 0);
+    $('#ask-progress').textContent = askEditing ? 'Change your answer' : `${step} of ${total}`;
+    $('#ask-title').textContent = key === 'star' && a.age === 1 ? "What's the little one's name?" : q.title;
+    askBody.innerHTML = '';
+    askBody.dataset.q = key;
+    askNext.classList.add('hidden');
+    askDraft = {};
+
+    if (q.options) {
+      const grid = document.createElement('div');
+      grid.className = 'ask-options';
+      const current = a[key] != null ? a[key] : askRemember[key];
+      q.options.forEach((o) => grid.appendChild(chip(o.label, current === o.value, () => applyAnswer(key, o.value))));
+      askBody.appendChild(grid);
+      if (q.free) {
+        const row = document.createElement('div');
+        row.className = 'ask-free';
+        row.innerHTML = `<input class="pp-text-input" type="text" maxlength="60" placeholder="${escapeHtml(q.free)}"><button type="button" class="btn btn-primary btn-sm">Go</button>`;
+        const input = row.querySelector('input');
+        const go = () => { const v = input.value.trim(); if (v) applyAnswer(key, v); };
+        row.querySelector('button').addEventListener('click', go);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+        askBody.appendChild(row);
+      }
+    } else if (key === 'star') {
+      const form = document.createElement('div');
+      form.className = 'pp-details';
+      const ageField = a.age === 1 ? '' : `<label class="pp-detail"><span>Age they're turning (optional)</span><input data-k="age" type="number" min="0" max="120" inputmode="numeric" class="pp-num-input" placeholder="e.g. 4"></label>`;
+      form.innerHTML = `<label class="pp-detail"><span>Name (optional)</span><input data-k="name" type="text" maxlength="40" autocapitalize="words" class="pp-text-input" placeholder="e.g. Maya"></label>${ageField}`;
+      form.querySelectorAll('input').forEach((i) => i.addEventListener('input', () => { askDraft[i.dataset.k] = i.value.trim(); }));
+      askBody.appendChild(form);
+      askNext.classList.remove('hidden');
+    } else if (key === 'where') {
+      const rows = [['where', 'Where', q.whereOptions], ['size', 'About how many people', q.sizeOptions]];
+      rows.forEach(([k, label, opts]) => {
+        const h = document.createElement('div');
+        h.className = 'ask-label';
+        h.textContent = label;
+        const grid = document.createElement('div');
+        grid.className = 'ask-options';
+        grid.dataset.k = k;
+        opts.forEach((o) => grid.appendChild(chip(o.label, false, (e) => {
+          askDraft[k] = o.value;
+          grid.querySelectorAll('.pp-chip').forEach((c) => c.classList.toggle('active', c === e.currentTarget));
+        })));
+        askBody.append(h, grid);
+      });
+      askNext.classList.remove('hidden');
+    }
+  }
+
+  if (askNext) askNext.addEventListener('click', () => {
+    const key = askBody.dataset.q;
+    if (key === 'star') {
+      const age = parseInt(askDraft.age, 10);
+      applyAnswer('star', { name: askDraft.name || 'skip', ...(age >= 0 ? { age } : {}) });
+    } else if (key === 'where') {
+      applyAnswer('where', { where: askDraft.where || 'skip', size: askDraft.size || 'skip' });
+    }
+  });
+  if (askSkip) askSkip.addEventListener('click', () => applyAnswer(askBody.dataset.q, null));
+  const askBackBtn = $('#ask-back');
+  if (askBackBtn) askBackBtn.addEventListener('click', () => {
+    if (askHistory.length && !askEditing) {
+      askRemember = { ...askRemember, ...data.answers };
+      data.answers = askHistory.pop();
+      saveData(data);
+      renderAsk();
+    } else {
+      journey.send('BACK', { hasDirections: !!(data.directions && data.directions.looks && data.directions.looks.length) });
+    }
+  });
+
+  // "Because you said": what the looks are built from; tap one to change it.
+  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'feel'], into: ['into'], feel: ['feel'], where: ['where', 'size'] };
+  function renderBecause() {
+    const el = $('#because');
+    if (!el) return;
+    const chips = M.answerChips(data.answers || {});
+    el.classList.toggle('hidden', chips.length === 0);
+    el.innerHTML = chips.length ? '<span class="because-label">Because you said</span>' : '';
+    chips.forEach((c) => {
+      if (c.key === 'occasion') {
+        const s = document.createElement('span');
+        s.className = 'because-chip fixed';
+        s.textContent = c.label;
+        el.appendChild(s);
+        return;
+      }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'because-chip';
+      b.dataset.key = c.key;
+      b.textContent = c.label + ' ✎';
+      b.addEventListener('click', () => editAnswer(c.key));
+      el.appendChild(b);
+    });
+  }
+
+  function editAnswer(key) {
+    if (!journey.can('ASK')) return;
+    const a = { ...data.answers };
+    (FORGET[key] || [key]).forEach((k) => delete a[k]);
+    data.answers = a;
+    askHistory = [];
+    askEditing = true;
+    dirReq++;
+    journey.send('ASK');
+    renderAsk();
+  }
+
+  // ══════════════════════════════════════
   //  DIRECTIONS — 3 looks to pick from
   // ══════════════════════════════════════
   //
@@ -968,7 +1135,9 @@
     if (!d || !d.looks) return;
     clearStageError('directions-screen');
     $('#directions-title').textContent = 'Pick a look';
-    $('#directions-sub').textContent = d.text ? `For: ${d.text}` : 'Tap the one that feels right';
+    const hasAnswers = M.answerChips(data.answers || {}).length > 0;
+    $('#directions-sub').textContent = hasAnswers ? 'Tap the one that feels right' : (d.text ? `For: ${d.text}` : 'Tap the one that feels right');
+    renderBecause();
     directionsList.innerHTML = '';
     const fresh = d.looks.map((look, i) => ({ look, i })).filter(({ look }) => !isSavedLook(look));
     const saved = data.savedLooks || [];

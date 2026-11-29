@@ -803,9 +803,17 @@ const DIRECTIONS_SYSTEM = [
   '1. plan: fill ONLY the details the user actually said (occasion, who it is for, age, guest count, budget, indoor/outdoor, date, any theme or vibe they named). Leave everything else out. Never guess.',
   '',
   '2. directions: exactly 3 looks the user can choose between by looking at them.',
-  '- Make them clearly different from each other, e.g. one classic and elegant, one bright and playful, one modern and minimal; or, if the user named a theme, three distinct takes on that theme.',
-  '- Every look must fit the occasion and who it is for (a retirement is not a kid\'s birthday).',
-  '- name: 2-4 warm words. description: one short sentence a non-designer understands.',
+  '- Build them from what the user said. If they named an interest (dinosaurs, Paw Patrol) or a feel (elegant, soft pastel), all 3 looks are distinct takes on THAT — never ignore it.',
+  '- Every look must fit the occasion and who it is for (a retirement is not a kid\'s birthday; a 1-year-old is not a 7-year-old).',
+  '- SEASON: kids\' birthdays (ages 2-12) follow what the kid is into, not the season. For 1st birthdays and grown-up parties, 2 looks draw their colors and materials from the season of the party date (or the coming weeks if no date) and 1 stays season-neutral. Season shapes colors and materials only — no snowflakes or pumpkins unless asked.',
+  '',
+  'NAMES — the name sets the tone, so put effort in.',
+  '- A good name is real wordplay or a phrase people actually say, tied to THIS party (occasion, age, season, name), and its pun names the look (bunny → bunnies, pumpkin → pumpkins).',
+  '- The bar, from real parties: "Some BUNNY Turned One", "ONE-derful Trip Around the Sun", "Our Little Pumpkin Is on the Way" (fall baby shower), "A Little Cutie Is on the Way" (summer, clementines), "Three-Rex", "Wild ONE", "Oh Buoy", "Fifty & Fabulous", "Tee\'d Off From Work".',
+  '- Never: adjective + color + buzzword ("Cool Blue Adventure", "Rainbow Burst", "Golden Elegance", "Woodland Whimsy"). Banned filler words: adventure, burst, whimsy, whimsical, elegance, dreamy, vibes, oasis, extravaganza, wonderland (unless a real pun like ONEderland), magic, magical.',
+  '- Use the person\'s name or age in the name when known ("Three-Rex, Leo Is Three!" or "Leo\'s Three-Rex Party"). Never guess a gender or relationship the user did not state.',
+  '- name_options: write 5 candidates first, then set name to the best one by the bar above.',
+  '- description: one plain sentence saying what it actually is, in words a parent would text a friend (e.g. "Dinosaurs in green and orange, with a volcano cake topper").',
   '- palette: 3-4 hex colors. signature_motif: one motif or "none".',
   '- pieces: exactly 4 that best show the look at a glance: 1 with shot "setup" (balloon garland arch kit, backdrop, or table set) and 3 with shot "detail" (plates, napkins, cups, cake topper, centerpiece, favors, sign).',
   '- Do not repeat the same item across the three looks.',
@@ -847,19 +855,27 @@ const DIRECTIONS_TOOL = {
         items: {
           type: 'object',
           properties: {
-            name: { type: 'string' },
-            description: { type: 'string' },
+            name_options: { type: 'array', items: { type: 'string' }, description: '5 candidate names, before choosing' },
+            name: { type: 'string', description: 'The best of name_options' },
+            description: { type: 'string', description: 'One plain sentence: what it actually is' },
             palette: { type: 'array', items: { type: 'string' } },
             signature_motif: { type: 'string' },
             pieces: { type: 'array', items: PIECE_SCHEMA },
           },
-          required: ['name', 'description', 'palette', 'pieces'],
+          required: ['name_options', 'name', 'description', 'palette', 'pieces'],
         },
       },
     },
     required: ['plan', 'directions'],
   },
 };
+
+// Lazy names slip through sometimes; prefer a candidate without filler words.
+const LAZY_NAME = /\b(adventure|burst|whimsy|whimsical|elegance|dreamy|vibes?|oasis|extravaganza|magic|magical)\b/i;
+function bestName(d) {
+  const options = [d.name, ...(d.name_options || [])].filter((n) => typeof n === 'string' && n.trim());
+  return (options.find((n) => !LAZY_NAME.test(n)) || options[0] || 'A fresh look').trim();
+}
 
 // Keep only plan fields that look right, so a bad extraction can't break the app.
 function cleanPlan(raw = {}) {
@@ -890,7 +906,7 @@ app.post('/api/directions', async (req, res) => {
     out = await callAgentTool({
       system: DIRECTIONS_SYSTEM,
       tool: DIRECTIONS_TOOL,
-      messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}` }],
+      messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${new Date().toISOString().slice(0, 10)}.` }],
       max_tokens: 3000,
     });
   } catch (err) {
@@ -898,7 +914,7 @@ app.post('/api/directions', async (req, res) => {
     return res.status(500).json({ error: 'Could not come up with looks', detail: err.message });
   }
   const directions = (out.directions || []).slice(0, 3).map((d) => ({
-    name: String(d.name || 'A fresh look').slice(0, 60),
+    name: bestName(d).slice(0, 60),
     description: String(d.description || '').slice(0, 300),
     palette: (d.palette || []).slice(0, 4),
     signature_motif: d.signature_motif || 'none',
@@ -937,5 +953,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
+app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
 module.exports = app;

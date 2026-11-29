@@ -112,3 +112,24 @@ test('board from a chosen look keeps its name, palette and found pieces', async 
   assert.equal(picks.length, 4);
   assert.equal(lines.at(-1).subtotal, 30 + 20 + 10 + 10);
 });
+
+test('names: lazy patterns lose to a real pun; the planner gets the bar and the season rule', () => {
+  const { bestName, LAZY_NAME, DIRECTIONS_SYSTEM } = require('../server.js')._board;
+  assert.equal(bestName({ name: 'Cool Blue Adventure', name_options: ['Rainbow Burst', 'Three-Rex', 'Dino-mite Day'] }), 'Three-Rex');
+  assert.equal(bestName({ name: 'Some BUNNY Turned One', name_options: ['Bunny Burst'] }), 'Some BUNNY Turned One');
+  assert.equal(bestName({ name: 'Magical Unicorn Dreams', name_options: [] }), 'Magical Unicorn Dreams', 'nothing better: keep it rather than blank');
+  for (const lazy of ['Cool Blue Adventure', 'Rainbow Burst', 'Woodland Whimsy', 'Golden Elegance']) assert.ok(LAZY_NAME.test(lazy), lazy);
+  assert.match(DIRECTIONS_SYSTEM, /Some BUNNY Turned One/);
+  assert.match(DIRECTIONS_SYSTEM, /Our Little Pumpkin/);
+  assert.match(DIRECTIONS_SYSTEM, /Never: adjective \+ color \+ buzzword/);
+  assert.match(DIRECTIONS_SYSTEM, /kids' birthdays \(ages 2-12\) follow what the kid is into, not the season/);
+  assert.match(DIRECTIONS_SYSTEM, /2 looks draw their colors and materials from the season/);
+  assert.match(DIRECTIONS_SYSTEM, /Never guess a gender or relationship/);
+});
+
+test('the planner is told today\'s date (for the season) and asked for 5 name candidates', async () => {
+  await post('/api/directions', { text: 'Retirement.' });
+  const body = anthropicCalls.at(-1);
+  assert.match(body.messages[0].content, /Today is \d{4}-\d{2}-\d{2}\./);
+  assert.ok(body.tools[0].input_schema.properties.directions.items.required.includes('name_options'));
+});
