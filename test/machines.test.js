@@ -7,7 +7,7 @@ test('journey: every transition target exists and every stage has a surface', ()
     assert.ok(M.STAGE_SURFACE[name], `surface for ${name}`);
     assert.ok(M.STAGE_DESCRIPTION[name], `description for ${name}`);
     for (const [ev, target] of Object.entries(node.on || {})) {
-      const targets = typeof target === 'function' ? [target({ hasTheme: true, hasItems: true, via: 'board', hasBoard: true }), target({})] : [target];
+      const targets = typeof target === 'function' ? [target({ hasDirections: true, hasBoard: true }), target({})] : [target];
       for (const t of targets) assert.ok(M.JOURNEY.states[t], `${name} --${ev}--> ${t}`);
     }
   }
@@ -16,7 +16,7 @@ test('journey: every transition target exists and every stage has a surface', ()
 test('journey: every stage is reachable from home and can get back home', () => {
   const graph = {};
   for (const [s, n] of Object.entries(M.JOURNEY.states)) {
-    graph[s] = Object.values(n.on || {}).flatMap((t) => (typeof t === 'function' ? [t({ hasTheme: true, hasItems: true, via: 'board', hasBoard: true }), t({})] : [t]));
+    graph[s] = Object.values(n.on || {}).flatMap((t) => (typeof t === 'function' ? [t({ hasDirections: true, hasBoard: true }), t({})] : [t]));
   }
   const reach = (from) => { const seen = new Set([from]); const q = [from]; while (q.length) for (const n of graph[q.shift()]) if (!seen.has(n)) { seen.add(n); q.push(n); } return seen; };
   assert.deepEqual([...reach('home')].sort(), Object.keys(graph).sort());
@@ -25,32 +25,47 @@ test('journey: every stage is reachable from home and can get back home', () => 
 
 test('journey: happy path and illegal events', () => {
   const j = M.createJourney();
-  assert.equal(j.send('SHOP'), false, 'cannot shop from home');
+  assert.equal(j.send('PICK'), false, 'cannot pick a look from home');
+  assert.equal(j.send('ADD_TO_CART'), false);
   assert.equal(j.state, 'home');
-  for (const ev of ['DESIGN', 'ACCEPT', 'EXTRACTED', 'SHOP', 'SHOPPED']) assert.ok(j.send(ev), ev);
+  for (const ev of ['DESCRIBE', 'DIRECTIONS_READY', 'PICK', 'BOARD_READY', 'ADD_TO_CART']) assert.ok(j.send(ev), ev);
   assert.equal(j.state, 'cart');
-  assert.equal(j.send('DESIGN') && j.state, 'theme');
-  assert.equal(j.history.length, 6);
+  assert.equal(j.history.length, 5);
+  assert.equal(M.createJourney('boarding').send('ADD_TO_CART'), false, 'cannot add while still loading');
+  assert.equal(M.createJourney('directing').send('PICK'), false, 'cannot pick before the looks arrive');
 });
 
-test('journey: guarded Back from decide depends on whether a theme is in memory', () => {
-  const j = M.createJourney('decide');
-  j.send('BACK', { hasTheme: false });
+test('journey: Back walks the path in reverse', () => {
+  const j = M.createJourney('cart');
+  j.send('BACK', { hasBoard: true });
+  assert.equal(j.state, 'board');
+  j.send('BACK', { hasDirections: true });
+  assert.equal(j.state, 'directions', 'back from a board returns to the 3 looks');
+  j.send('BACK');
   assert.equal(j.state, 'home');
-  const k = M.createJourney('decide');
-  k.send('BACK', { hasTheme: true });
-  assert.equal(k.state, 'theme');
+  const k = M.createJourney('board');
+  k.send('BACK', { hasDirections: false });
+  assert.equal(k.state, 'home', 'a board without looks in memory goes home');
+  const l = M.createJourney('boarding');
+  l.send('BACK', { hasDirections: true });
+  assert.equal(l.state, 'directions', 'leaving while a board loads returns to the looks');
+});
+
+test('journey: the AI-image stages are retired', () => {
+  for (const s of ['theme', 'extracting', 'decide', 'shopping']) assert.equal(M.JOURNEY.states[s], undefined, s);
 });
 
 test('journey: resume maps transient stages to persisted ones', () => {
-  const full = { extractedItems: [1], partyBucket: [1] };
-  assert.equal(M.resumeStage('cart', full), 'cart');
-  assert.equal(M.resumeStage('shopping', full), 'decide');
-  assert.equal(M.resumeStage('extracting', full), 'home');
-  assert.equal(M.resumeStage('theme', full), 'home');
-  assert.equal(M.resumeStage('cart', { extractedItems: [1], partyBucket: [] }), 'decide');
-  assert.equal(M.resumeStage('decide', {}), 'home');
-  assert.equal(M.resumeStage(undefined, full), 'home');
+  const directions = { looks: [1] };
+  const board = { picks: [1] };
+  assert.equal(M.resumeStage('cart', { partyBucket: [1] }), 'cart');
+  assert.equal(M.resumeStage('cart', { partyBucket: [], board }), 'board');
+  assert.equal(M.resumeStage('boarding', { board }), 'board');
+  assert.equal(M.resumeStage('boarding', { directions }), 'directions');
+  assert.equal(M.resumeStage('directing', { directions }), 'directions');
+  assert.equal(M.resumeStage('directing', {}), 'home');
+  assert.equal(M.resumeStage('theme', { board }), 'home', 'old saved stages fall back home');
+  assert.equal(M.resumeStage(undefined, { board }), 'home');
 });
 
 test('plan: readiness and theme label', () => {
@@ -145,23 +160,6 @@ test('designer: accept requires a pick for every facet that exists', () => {
   assert.equal(d.canAccept(), true);
 });
 
-test('journey: mood-board path and its resume rules', () => {
-  const j = M.createJourney();
-  for (const ev of ['DESIGN_BOARD', 'BOARD_READY', 'ADD_TO_CART']) assert.ok(j.send(ev), ev);
-  assert.equal(j.state, 'cart');
-  j.send('BACK', { via: 'board', hasBoard: true, hasItems: true });
-  assert.equal(j.state, 'board', 'back from a board cart returns to the board');
-  const k = M.createJourney('cart');
-  k.send('BACK', { via: 'theme', hasBoard: true, hasItems: true });
-  assert.equal(k.state, 'decide', 'AI-image path unchanged');
-  assert.equal(M.createJourney('boarding').send('ADD_TO_CART'), false, 'cannot add while still loading');
-  const board = { picks: [1] };
-  assert.equal(M.resumeStage('board', { board }), 'board');
-  assert.equal(M.resumeStage('boarding', { board }), 'board');
-  assert.equal(M.resumeStage('boarding', {}), 'home');
-  assert.equal(M.resumeStage('cart', { board, partyBucket: [] }), 'board');
-});
-
 test('plan: optional name, age and date update without touching the theme', () => {
   const M = require('../public/machines.js');
   const base = { ...M.emptyPlan(), eventType: 'Birthday', themePreference: 'Boho', theme: { name: 'Boho Bash' } };
@@ -170,4 +168,15 @@ test('plan: optional name, age and date update without touching the theme', () =
   assert.equal(invalidatedTheme, false);
   assert.equal(plan.theme.name, 'Boho Bash');
   assert.equal(M.planReadiness(M.emptyPlan()).ready, false, 'details stay optional');
+});
+
+test('cart: per-guest items scale with the guest count; others keep their quantity', () => {
+  const lines = M.normalizeCart([
+    { item_name: 'plates', pack_size: 24, quantity: 1, product: { title: 'p', price: 5 } },
+    { item_name: 'garland kit', quantity: 1, product: { title: 'g', price: 30 } },
+  ]);
+  const scaled = M.scaleForGuests(lines, 40);
+  assert.deepEqual(scaled.map((l) => l.quantity), [2, 1]);
+  assert.equal(M.scaleForGuests(lines, null), lines, 'unknown guests: unchanged');
+  assert.deepEqual(M.scaleForGuests(lines, 10).map((l) => l.quantity), [1, 1]);
 });

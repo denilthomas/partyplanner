@@ -55,29 +55,20 @@
   <div id="landing-overlay" class="landing-overlay">
     <div class="home-content">
       <h1 class="home-heading">What are we celebrating?</h1>
-      <p class="home-subtext">Describe your party, or set it up below. I'll design a theme and a ready-to-shop plan.</p>
+      <p class="home-subtext">Tell me in your own words. I'll show you 3 looks to pick from.</p>
 
-      <!-- Fast path: describe it in words (the assistant fills the rows below) -->
       <div class="home-chat">
-        <textarea id="home-chat-input" class="home-chat-input" rows="2" placeholder="e.g. Boho first birthday for 30 in the backyard, around $300"></textarea>
+        <textarea id="home-chat-input" class="home-chat-input" rows="2" placeholder="e.g. Golf retirement for my dad, about 40 people"></textarea>
         <div class="home-chat-actions">
-          <button id="home-chat-history" class="home-chat-history" aria-label="Open chat history" title="Chat history">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          </button>
-          <button id="home-chat-send" class="home-chat-send" aria-label="Send">
+          <span></span>
+          <button id="home-chat-send" class="home-chat-send" aria-label="Show me looks">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
         </div>
       </div>
 
-      <div class="home-divider"><span>or set it up yourself</span></div>
-
-      <!-- Manual path: 5 compact rows (the rows ARE the plan); tap opens a chooser -->
-      <div class="plan-cards" id="plan-cards">
-        <!-- JS renders the 5 plan rows here -->
-      </div>
-
-      <button id="design-theme-btn" class="btn btn-primary design-theme-btn" disabled>Design my theme &rarr;</button>
+      <!-- One tap = straight to 3 looks -->
+      <div class="home-occasions" id="home-occasions" aria-label="Popular occasions"></div>
     </div>
   </div>
 
@@ -92,46 +83,18 @@
   </div>
 
   <!-- ═══════════════════════════════════
-       THEME SCREEN (facet chooser + extraction state)
+       DIRECTIONS: 3 looks to pick from (each a mini board of real products)
        ═══════════════════════════════════ -->
-  <div id="theme-screen" class="fullscreen-overlay hidden">
+  <div id="directions-screen" class="fullscreen-overlay hidden">
     <div class="fs-header">
-      <button class="fs-back" id="theme-back" aria-label="Back">&larr;</button>
+      <button class="fs-back" id="directions-back" aria-label="Back">&larr;</button>
       <div class="fs-titles">
-        <span class="fs-title" id="theme-title">Your theme</span>
-        <span class="fs-sub" id="theme-sub"></span>
+        <span class="fs-title" id="directions-title">Pick a look</span>
+        <span class="fs-sub" id="directions-sub"></span>
       </div>
     </div>
     <div class="fs-body">
-      <div class="facet-sections" id="facet-sections"></div>
-      <!-- extraction state overlay -->
-      <div id="extraction-overlay" class="extraction-overlay hidden">
-        <div class="extraction-scan" id="extraction-scan"></div>
-        <p class="extraction-copy">Spotting the hero pieces to recreate your look&hellip;</p>
-      </div>
-    </div>
-    <div class="fs-footer" id="theme-footer">
-      <button class="btn btn-secondary" id="theme-regen">Try a different look</button>
-      <button class="btn btn-primary" id="theme-use" disabled>Use this theme</button>
-    </div>
-  </div>
-
-  <!-- ═══════════════════════════════════
-       DECIDE SCREEN (choose what to shop for)
-       ═══════════════════════════════════ -->
-  <div id="decide-screen" class="fullscreen-overlay hidden">
-    <div class="fs-header">
-      <button class="fs-back" id="decide-back" aria-label="Back">&larr;</button>
-      <div class="fs-titles">
-        <span class="fs-title">Choose what to shop for</span>
-        <span class="fs-sub" id="decide-sub"></span>
-      </div>
-    </div>
-    <div class="fs-body">
-      <div id="decide-sections" class="decide-sections"></div>
-    </div>
-    <div class="fs-footer">
-      <button class="btn btn-primary" id="decide-shop" disabled>Find products</button>
+      <div id="directions-list" class="directions-list"></div>
     </div>
   </div>
 
@@ -147,6 +110,8 @@
       </div>
     </div>
     <div class="fs-body">
+      <!-- Guests and budget are asked here, where they change quantities and the total -->
+      <div class="plan-cards cart-plan" id="plan-cards"></div>
       <div id="cart-list" class="cart-list"></div>
     </div>
     <div class="fs-footer cart-footer">
@@ -189,7 +154,7 @@
 
     <!-- Peek row (visible in collapsed state) -->
     <div class="sheet-peek">
-      <span class="sheet-theme-name" id="sheet-theme-name">No theme selected</span>
+      <span class="sheet-theme-name" id="sheet-theme-name">Your cart</span>
       <span class="sheet-item-count" id="sheet-item-count">0 items</span>
     </div>
 

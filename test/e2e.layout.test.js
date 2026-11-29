@@ -8,7 +8,7 @@ let server, browser;
 before(async () => { server = await h.startServer(); browser = await h.launch(); });
 after(async () => { await browser?.close(); server?.stop(); });
 
-const cart = () => h.FIXTURES.picks.map((p, i) => ({ id: 'L' + i, ...p }));
+const cart = () => h.FIXTURES.LOOKS[0].picks.map((p, i) => ({ id: 'L' + i, ...p }));
 
 // What is drawn on top at (x, y)?
 const topAt = (page, x, y) => page.evaluate((x, y) => {
@@ -38,69 +38,47 @@ test('home: scrolled content never shows through the top bar', async () => {
   await page.close();
 });
 
-test('home: describe box is its own section at the top and overlaps nothing', async () => {
-  const { page } = await h.openApp(browser, server.url, { storage: { chatHistory: [{ role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello' }] } });
+test('home: heading → describe box → occasion chips, in order, overlapping nothing', async () => {
+  const { page } = await h.openApp(browser, server.url);
   assert.equal(await h.visible(page, '#chat-open-btn'), false, 'no floating chat button on Home');
   const r = await page.evaluate(() => {
     const box = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; };
-    return { chat: box('.home-chat'), rows: box('#plan-cards'), heading: box('.home-heading'), position: getComputedStyle(document.querySelector('.home-chat')).position };
+    return { heading: box('.home-heading'), chat: box('.home-chat'), chips: box('#home-occasions') };
   });
-  assert.notEqual(r.position, 'sticky');
-  assert.ok(r.chat.top > r.heading.bottom && r.chat.bottom < r.rows.top, 'heading → describe box → rows, in that order, no overlap');
+  assert.ok(r.heading.bottom < r.chat.top && r.chat.bottom < r.chips.top, JSON.stringify(r));
   assert.equal((await h.hitTarget(page, '#home-chat-input')).ok, true);
-  await h.tap(page, '#home-chat-history');
-  assert.ok(await page.$eval('#chat-drawer', (e) => e.classList.contains('open')), 'history button opens the drawer');
+  assert.equal((await h.hitTarget(page, '#home-chat-send')).ok, true);
   await page.close();
 });
 
-test('home: the whole plan and "Design my theme" fit on one phone screen', async () => {
+test('cart: a row opens its chooser; the backdrop and Done close it', async () => {
   const { page } = await h.openApp(browser, server.url);
-  await h.fillPlan(page);
-  const m = await page.evaluate(() => ({
-    btn: document.querySelector('#design-theme-btn').getBoundingClientRect().bottom,
-    sheetTop: document.querySelector('#bottom-sheet').getBoundingClientRect().top,
-    rows: document.querySelector('#plan-cards').getBoundingClientRect().height,
-  }));
-  assert.ok(m.btn <= m.sheetTop, `Design button bottom ${m.btn} is above the sheet peek ${m.sheetTop} without scrolling`);
-  assert.ok(m.rows <= 360, `6 rows are compact (${m.rows}px)`);
-  assert.equal((await h.hitTarget(page, '#design-theme-btn')).ok, true);
-  await page.close();
-});
-
-test('home: a row opens its chooser; a pick fills the row and closes it', async () => {
-  const { page } = await h.openApp(browser, server.url);
-  await page.click('#plan-cards .pp-row[data-field=setting]'); // real tap
+  await h.reachCart(page);
+  const rows = await page.$$eval('#plan-cards .pp-row', (els) => els.map((e) => e.dataset.field));
+  assert.deepEqual(rows, ['guestCount', 'budget']);
+  await page.click('#plan-cards .pp-row[data-field=budget]'); // real tap
   assert.ok(await h.visible(page, '#field-picker'));
-  assert.equal(await h.text(page, '#field-picker-title'), 'Indoor / outdoor');
-  await page.evaluate(() => [...document.querySelectorAll('#field-picker .pp-chip')].find((b) => b.textContent === 'Outdoor').click());
-  assert.equal(await h.visible(page, '#field-picker'), false);
-  assert.equal(await h.text(page, '.pp-row[data-field=setting] .pp-row-value'), 'Outdoor');
-  // stepper stays open until Done
-  await page.click('#plan-cards .pp-row[data-field=guestCount]');
-  await h.tap(page, '#field-picker .pp-step:last-child');
-  await h.tap(page, '#field-picker .pp-step:last-child');
-  assert.ok(await h.visible(page, '#field-picker'));
-  await h.tap(page, '#field-picker-done');
-  assert.equal(await h.text(page, '.pp-row[data-field=guestCount] .pp-row-value'), '10 guests');
-  // backdrop closes too
-  await page.click('#plan-cards .pp-row[data-field=budget]');
   await h.tap(page, '#field-picker-backdrop');
   assert.equal(await h.visible(page, '#field-picker'), false);
+  assert.equal(await h.text(page, '.pp-row[data-field=budget] .pp-row-value'), 'Optional');
   await page.close();
 });
 
-test('home: rows the assistant fills are highlighted', async () => {
+test('cart: rows the assistant fills are highlighted', async () => {
   let n = 0;
   const { page } = await h.openApp(browser, server.url, {
     routes: { '/api/chat': () => (n++ === 0
-      ? { json: { content: [{ type: 'tool_use', id: 't1', name: 'update_party_plan', input: { eventType: 'Wedding', guestCount: 80 } }] } }
+      ? { json: { content: [{ type: 'tool_use', id: 't1', name: 'update_party_plan', input: { guestCount: 30 } }] } }
       : { json: { content: [{ type: 'text', text: 'Done.' }] } }) },
   });
-  await page.type('#home-chat-input', 'wedding for 80');
+  await h.reachCart(page);
+  await h.tap(page, '#chat-open-btn');
+  await page.type('#chat-input', 'it will be 30 people');
   await page.keyboard.press('Enter');
   await h.waitFor(page, () => document.querySelectorAll('.pp-row-flash').length > 0);
-  const flashed = await page.$$eval('.pp-row-flash', (els) => els.map((e) => e.dataset.field).sort());
-  assert.deepEqual(flashed, ['eventType', 'guestCount']);
+  const flashed = await page.$$eval('.pp-row-flash', (els) => els.map((e) => e.dataset.field));
+  assert.deepEqual(flashed, ['guestCount']);
+  assert.equal(await h.text(page, '#budget-label'), 'Subtotal: $50.00', '30 guests → 2 packs of plates');
   await page.close();
 });
 
@@ -142,20 +120,5 @@ test('top bar icons are legible (dark on light) on every stage', async () => {
   for (const c of await colors()) assert.notEqual(c, 'rgb(255, 255, 255)');
   await h.reachCart(page);
   assert.equal(await page.$eval('.top-bar', (e) => getComputedStyle(e).backgroundImage), 'none', 'no dark gradient over step headers');
-  await page.close();
-});
-
-test('theme screen goes straight from title to Backdrop (no palette swatches); palette still saved', async () => {
-  const { page } = await h.openApp(browser, server.url);
-  await h.fillPlan(page);
-  await h.tap(page, '#design-theme-btn');
-  await h.waitFor(page, () => !document.querySelector('#theme-use').disabled);
-  assert.equal(await page.$('.swatch, #theme-palette'), null);
-  const first = await page.$eval('#theme-screen .fs-body', (b) => b.querySelector('.facet-sections .facet-label').textContent);
-  assert.equal(first, 'Backdrop');
-  await h.tap(page, '#theme-use');
-  await h.waitFor(page, () => document.body.dataset.stage === 'decide');
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('partyplanner')).partyPlan.theme.palette);
-  assert.deepEqual(saved, h.FIXTURES.theme.theme.palette);
   await page.close();
 });

@@ -14,7 +14,9 @@
   //   partyPlan       — see M.emptyPlan()
   //   partyBucket     — canonical cart lines, see M.normalizeLine()
   //   chatHistory     — [{ role, text }] transcript
-  //   extractedItems  — last detected pieces (inputs to the Decide stage)
+  //   extractedItems  — pieces found in photos the user uploaded in chat
+  //   directions      — { text, looks: [{ name, description, palette, signature_motif, picks }] }
+  //   board           — { theme, picks, removed, direction } — the chosen look, grown to a full board
   //   stage           — last journey stage (resumed via M.resumeStage)
   function loadData() {
     const defaults = {
@@ -59,7 +61,6 @@
 
   const journey = M.createJourney(M.resumeStage(data.stage, data));
   const agent = M.createAgent();
-  const designer = M.createDesigner();
 
   // ══════════════════════════════════════
   //  DOM REFS
@@ -176,14 +177,13 @@
   // ══════════════════════════════════════
 
   const PLANNER_SYSTEM_BASE = [
-    'You assist a card-based party planner. The user fills 5 cards (party type, budget, number of people, indoor/outdoor, theme) — the cards are the primary UI, not you.',
+    'You assist Utsav, a party planner. The user tells us what they are celebrating; the app shows 3 looks (small boards of real products) to pick from, then grows the chosen look into a full board and a cart.',
     '',
     'YOUR JOB:',
-    '- Parse the user\'s message into update_party_plan calls. One message may fill several slots at once (e.g. "40 people, backyard, $300, boho 1st birthday" → eventType, guestCount, setting, budget, theme).',
-    '- Proactively suggest a value for an empty slot when asked or clearly helpful (e.g. a sensible budget for the guest count, or 2-3 theme directions if they are unsure).',
-    '- Keep replies to 1-2 warm sentences. Do NOT interrogate one question at a time — the cards handle that.',
-    '- When the plan has at least a party type and a theme (or the user says "design it" / "go"), you MAY call create_theme to start designing.',
-    '- If the user asks to add or remove specific bucket items later, call update_party_bucket.',
+    '- Record details the user states with update_party_plan (occasion, who it is for, age, guests, budget, setting, date, a theme they name). One message may fill several at once.',
+    '- When you know what they are celebrating (or they say "show me" / "go"), call show_looks with a one-line description in their words.',
+    '- Keep replies to 1-2 warm sentences. Never interrogate; guests and budget are asked in the cart, where they matter.',
+    '- If the user asks to add or remove specific cart items, call update_party_bucket.',
   ].join('\n');
 
   function buildSystemPrompt() {
@@ -195,7 +195,9 @@
       `  Budget: ${plan.budget != null ? '$' + plan.budget : '(not set)'}`,
       `  Number of people: ${plan.guestCount != null ? plan.guestCount : '(not set)'}`,
       `  Setting: ${plan.setting || '(not set)'}`,
-      `  Theme: ${M.themeLabel(plan) || '(not set)'}${plan.theme ? ' (designed)' : ''}`,
+      `  Theme: ${M.themeLabel(plan) || '(not set)'}`,
+      `  For: ${plan.honoreeName || '(not set)'}${plan.honoreeAge ? ', turning ' + plan.honoreeAge : ''}`,
+      `  Look chosen: ${(data.board && data.board.theme && data.board.theme.name) || '(none yet)'}`,
     ];
     return PLANNER_SYSTEM_BASE + '\n' + planLines.join('\n') + '\n\n' + describeAppState();
   }
@@ -207,9 +209,8 @@
     return {
       stage: journey.state,
       allowedEvents: journey.events(),
-      readiness: M.planReadiness(data.partyPlan),
+      looks: data.directions ? data.directions.looks.map((l) => l.name) : [],
       cart: { lines: lines.length, ...M.budgetStatus(lines, data.partyPlan.budget) },
-      designer: { status: designer.status, regensLeft: designer.regensLeft() },
       agent: agent.state,
       sheet: { position: state.sheetState, mode: state.sheetMode },
     };
@@ -218,7 +219,7 @@
   function describeAppState() {
     const s = snapshot();
     const can = [];
-    if (journey.can('DESIGN')) can.push(s.readiness.ready ? 'create_theme (opens the designer)' : `create_theme once ${s.readiness.missing.join(' and ')} ${s.readiness.missing.length > 1 ? 'are' : 'is'} set`);
+    if (journey.can('DESCRIBE')) can.push('show_looks (3 looks to pick from)');
     if (s.cart.lines) can.push('update_party_bucket (add/remove cart lines)');
     const budget = s.cart.state === 'no_budget' ? 'no budget set'
       : `${s.cart.state === 'over' ? 'over' : 'under'} the $${s.cart.budget} budget by $${s.cart.delta.toFixed(2)}`;
@@ -249,13 +250,14 @@
       },
     },
     {
-      name: 'create_theme',
-      description: 'Start designing the theme once the plan has a party type and a theme/vibe (or the user says go). Opens the theme designer.',
+      name: 'show_looks',
+      description: 'Show the user 3 looks to pick from (each a small board of real products) for what they are celebrating.',
       input_schema: {
         type: 'object',
         properties: {
-          theme_preference: { type: 'string', description: 'The theme/vibe to design around (optional; defaults to the plan\'s theme).' },
+          description: { type: 'string', description: 'What they are celebrating, in their words, e.g. "golf retirement for my dad, 40 people"' },
         },
+        required: ['description'],
       },
     },
     {
@@ -485,10 +487,11 @@
     data.partyPlan = result.plan;
     saveData(data);
     renderPlanCard();
-    renderHomeCards(opts && opts.flash ? result.changed.map(k => FIELD_OF_CHANGE[k]) : null);
-    refreshDesignBtn();
-    if (result.invalidatedTheme) sheetThemeName.textContent = M.themeLabel(data.partyPlan) || 'No theme selected';
-    if (journey.state === 'cart') renderBudgetTracker();
+    renderHomeCards(opts && opts.flash ? result.changed.map(k => FIELD_OF_CHANGE[k]).filter(Boolean) : null);
+    if (result.changed.includes('guestCount') && data.partyBucket.length) {
+      data.partyBucket = M.scaleForGuests(data.partyBucket, data.partyPlan.guestCount);
+      commitCart();
+    } else if (journey.state === 'cart') renderBudgetTracker();
     return result;
   }
 
@@ -516,7 +519,6 @@
   };
 
   const planCardsEl = $('#plan-cards');
-  const designThemeBtn = $('#design-theme-btn');
 
   function chip(label, active, onClick) {
     const b = document.createElement('button');
@@ -526,15 +528,11 @@
     return b;
   }
 
-  // ── Home plan: 5 compact rows; tapping one opens the field chooser ──
+  // ── Plan rows: asked in the cart, where they change quantities and the total ──
   // The chooser is a tiny machine of its own: closed | open(field).
   const HOME_FIELDS = [
-    { key: 'eventType', label: 'Party type' },
-    { key: 'budget', label: 'Budget' },
-    { key: 'guestCount', label: 'People' },
-    { key: 'setting', label: 'Indoor / outdoor' },
-    { key: 'theme', label: 'Theme' },
-    { key: 'details', label: 'Name, age & date', optional: true },
+    { key: 'guestCount', label: 'Guests' },
+    { key: 'budget', label: 'Budget', optional: true },
   ];
   const FIELD_OF_CHANGE = { eventType: 'eventType', budget: 'budget', guestCount: 'guestCount', setting: 'setting', themePreference: 'theme',
     honoreeName: 'details', honoreeAge: 'details', partyDate: 'details' };
@@ -679,41 +677,31 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pickerField) closeFieldPicker(); });
   }
 
-  function refreshDesignBtn() {
-    if (!designThemeBtn) return;
-    designThemeBtn.disabled = !M.planReadiness(data.partyPlan).ready;
-  }
-
-  if (designThemeBtn) {
-    designThemeBtn.addEventListener('click', () => (isBoardMode() ? startBoard(M.themeRequest(data.partyPlan)) : startThemeCreation(M.themeRequest(data.partyPlan))));
-  }
-
-  // Home chat-assist lane
+  // Home: one line ("What are we celebrating?") or one tap on an occasion.
   const homeChatInput = $('#home-chat-input');
   const homeChatSend = $('#home-chat-send');
+  const OCCASIONS = ['1st birthday', "Kid's birthday", 'Baby shower', 'Retirement', 'Graduation', 'Anniversary', 'Diwali party', 'Bridal shower'];
   function sendHomeChat() {
     const text = (homeChatInput.value || '').trim();
-    if (!text || agent.state !== 'idle') return;
-    homeChatInput.value = '';
-    openChatDrawer();
-    addChatMessage('user', text);
-    runAgent(text);
+    if (!text) { homeChatInput.focus(); return; }
+    startDirections(text);
   }
   if (homeChatSend) homeChatSend.addEventListener('click', sendHomeChat);
-  const homeChatHistory = $('#home-chat-history');
-  if (homeChatHistory) homeChatHistory.addEventListener('click', () => openChatDrawer());
   if (homeChatInput) homeChatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendHomeChat(); } });
+  const occasionsEl = $('#home-occasions');
+  if (occasionsEl) OCCASIONS.forEach((o) => occasionsEl.appendChild(chip(o, false, () => {
+    homeChatInput.value = o;
+    startDirections(o);
+  })));
 
   // ══════════════════════════════════════
   //  JOURNEY — one stage → exactly one surface
   // ══════════════════════════════════════
   //
-  //  home ─DESIGN→ theme ─ACCEPT→ extracting ─EXTRACTED→ decide ─SHOP→ shopping ─SHOPPED→ cart
-  //                  ↑                 └──FAILED──┘          └──────────FAILED──────┘     │
-  //                  └──────────────────────── DESIGN (from decide/cart) ────────────────┘
+  //  home ─DESCRIBE→ directing ─DIRECTIONS_READY→ directions ─PICK→ boarding ─BOARD_READY→ board ─ADD_TO_CART→ cart
   //  (full table + guards in machines.js → JOURNEY)
 
-  const SURFACES = ['landing-overlay', 'theme-screen', 'decide-screen', 'cart-screen', 'board-screen'];
+  const SURFACES = ['landing-overlay', 'directions-screen', 'board-screen', 'cart-screen'];
   const DEBUG = /[?&]debug\b/.test(location.search);
 
   function renderStage(stage) {
@@ -722,11 +710,9 @@
     // The bottom sheet belongs to Home. On full-screen steps it sat on top of
     // the footer CTAs and swallowed taps, so it goes offstage there.
     bottomSheet.classList.toggle('sheet-offstage', stage !== 'home');
-    $('#extraction-overlay').classList.toggle('hidden', stage !== 'extracting');
     document.body.dataset.stage = stage; // hook for CSS, tests and debugging
-    if (stage !== 'home') closeFieldPicker();
+    if (stage !== 'cart') closeFieldPicker();
     placeChatButton();
-    refreshThemeCtas();
   }
 
   // On full-screen steps the floating chat button rides just above that
@@ -765,350 +751,9 @@
   }
   function clearStageError(screenId) { $$('#' + screenId + ' .stage-error').forEach((e) => e.remove()); }
 
-  const FACET_LABELS = { backdrop: 'Backdrop', table: 'Table decor', accent: 'Accents' };
-  const FACET_ORDER = M.FACETS;
-
-  // ══════════════════════════════════════
-  //  THEME SCREEN — generate + facet chooser
-  // ══════════════════════════════════════
-  //
-  //  designer.status: idle → loading → ready | error. Every request carries a
-  //  token (designer.req); a response whose token is stale is dropped, and the
-  //  previous fetch is aborted, so a slow old look can never overwrite a new one.
-
-  const themeRegenBtn = $('#theme-regen');
-  const themeUseBtn = $('#theme-use');
-  let themeAbort = null;
-
-  function refreshThemeCtas() {
-    if (!themeUseBtn) return;
-    const busy = journey.state === 'extracting';
-    const left = designer.regensLeft();
-    themeRegenBtn.disabled = busy || left <= 0;
-    themeRegenBtn.textContent = left <= 0 ? 'No more looks' : 'Try a different look';
-    themeUseBtn.disabled = busy || !designer.canAccept();
-  }
-
-  // Returns false if the journey can't enter the designer right now (e.g. mid-shopping).
-  function startThemeCreation(pref, opts) {
-    const fresh = !!(opts && opts.fresh);
-    if (!journey.send('DESIGN')) return false;
-    if (themeAbort) themeAbort.abort();
-    themeAbort = new AbortController();
-    const signal = themeAbort.signal;
-    const token = designer.begin(pref);
-    clearStageError('theme-screen');
-    $('#theme-title').textContent = 'Designing your theme…';
-    $('#theme-sub').textContent = '';
-    $('#facet-sections').innerHTML = '<div class="theme-loading"><div class="spinner"></div><span>Designing…</span></div>';
-    refreshThemeCtas();
-
-    const body = { plan: data.partyPlan, theme_preference: pref };
-    if (fresh) body.fresh = true; // "Try a different look" must not get the same cached look back
-    postJson('/api/create-theme', body, signal).then((d) => {
-      if (!designer.isCurrent(token)) return; // superseded by a newer request
-      if (d.error) {
-        designer.status = 'error';
-        $('#facet-sections').innerHTML = `<div class="theme-error">Couldn't design that theme (${escapeHtml(d.error)}). <button class="btn btn-secondary" id="theme-retry">Try again</button></div>`;
-        $('#theme-retry').addEventListener('click', () => startThemeCreation(pref, { fresh }));
-        refreshThemeCtas();
-        return;
-      }
-      designer.key = d.key;
-      designer.theme = d.theme || {};
-      designer.cached = !!d.cached;
-      designer.status = 'ready';
-      $('#theme-title').textContent = designer.theme.name || pref || 'Your theme';
-      $('#theme-sub').textContent = designer.cached ? 'From your library' : 'Freshly designed';
-      renderFacetChooser(d.facets || [], designer.cached, token, signal);
-      refreshThemeCtas();
-    });
-    return true;
-  }
-
-  function renderFacetChooser(facets, cached, token, signal) {
-    const container = $('#facet-sections');
-    container.innerHTML = '';
-    const byFacet = {};
-    (facets || []).forEach(f => { byFacet[f.facet] = f; });
-
-    FACET_ORDER.forEach(facet => {
-      const f = byFacet[facet];
-      if (!f) return;
-      const section = document.createElement('div');
-      section.className = 'facet-section';
-      section.dataset.facet = facet;
-      section.innerHTML = `<div class="facet-label">${FACET_LABELS[facet]}</div>`;
-      const row = document.createElement('div');
-      row.className = 'facet-variations';
-      section.appendChild(row);
-      container.appendChild(section);
-
-      if (cached && f.options) {
-        const urls = f.options.map(o => o.url);
-        designer.facets[facet] = { status: urls.length ? 'ready' : 'failed', images: urls, prompt: null };
-        f.options.forEach((o, i) => row.appendChild(makeVariationTile(facet, o.url, i, o.hasItems, o.id)));
-        if (f.options[0]) selectVariation(facet, f.options[0].url, row.firstChild);
-      } else {
-        designer.facets[facet] = { status: 'loading', images: [], prompt: f.prompt };
-        generateFacetVariations(facet, section, token, signal);
-      }
-    });
-  }
-
-  function makeVariationTile(facet, url, idx, hasItems, imageId) {
-    const tile = document.createElement('div');
-    tile.className = 'facet-tile';
-    tile.dataset.facet = facet;
-    tile.dataset.idx = idx;
-    if (imageId) tile.dataset.imageId = imageId;
-    tile.innerHTML = `<img src="${escapeHtml(url)}" alt="" loading="lazy"><span class="facet-check">✓</span>`;
-    tile.addEventListener('click', () => selectVariation(facet, url, tile));
-    return tile;
-  }
-
-  function selectVariation(facet, url, tile) {
-    designer.chosen[facet] = url;
-    const row = tile.parentElement;
-    row.querySelectorAll('.facet-tile').forEach(t => t.classList.remove('selected'));
-    tile.classList.add('selected');
-    refreshThemeCtas();
-  }
-
-  // Per-facet: loading → ready | failed (failed offers its own retry).
-  async function generateFacetVariations(facet, section, token, signal) {
-    const f = designer.facets[facet];
-    const row = section.querySelector('.facet-variations');
-    f.status = 'loading';
-    section.querySelectorAll('.facet-retry').forEach(b => b.remove());
-    row.innerHTML = '';
-    for (let i = 0; i < 3; i++) {
-      const slot = document.createElement('div');
-      slot.className = 'facet-tile shimmer';
-      slot.dataset.facet = facet;
-      slot.dataset.idx = i;
-      row.appendChild(slot);
-    }
-    refreshThemeCtas();
-
-    const styleAnchor = (designer.theme && designer.theme.style_anchor) || '';
-    const d = await postJson('/api/generate-image', { prompt: `${styleAnchor}\n\n${f.prompt}`.trim(), count: 3 }, signal);
-    if (!designer.isCurrent(token)) return;
-    const images = d.images || [];
-    f.images = images;
-    f.status = images.length ? 'ready' : 'failed';
-    row.querySelectorAll('.facet-tile').forEach((slot, i) => {
-      if (images[i]) {
-        row.replaceChild(makeVariationTile(facet, images[i], i, false), slot);
-      } else {
-        slot.classList.remove('shimmer');
-        slot.classList.add('facet-tile-empty');
-        slot.innerHTML = `<span>${images.length ? 'no image' : 'failed'}</span>`;
-      }
-    });
-    if (f.status === 'failed') {
-      const retry = document.createElement('button');
-      retry.className = 'btn btn-secondary btn-sm facet-retry';
-      retry.textContent = 'Retry ' + FACET_LABELS[facet].toLowerCase();
-      retry.addEventListener('click', () => generateFacetVariations(facet, section, designer.req, themeAbort && themeAbort.signal));
-      section.appendChild(retry);
-    }
-    const firstTile = row.querySelector('.facet-tile:not(.facet-tile-empty)');
-    if (firstTile && !designer.chosen[facet]) selectVariation(facet, images[0], firstTile);
-    refreshThemeCtas();
-  }
-
-  // Regenerate: capped per theme preference, and always bypasses the library cache.
-  if (themeRegenBtn) themeRegenBtn.addEventListener('click', () => {
-    if (designer.regensLeft() <= 0) return;
-    designer.useRegen();
-    startThemeCreation(M.themeRequest(data.partyPlan), { fresh: true });
-  });
-
-  const themeBackBtn = $('#theme-back');
-  if (themeBackBtn) themeBackBtn.addEventListener('click', () => {
-    designer.cancel();
-    if (themeAbort) themeAbort.abort();
-    journey.send('BACK');
-  });
-
-  if (themeUseBtn) themeUseBtn.addEventListener('click', handleThemeAccepted);
-
-  async function handleThemeAccepted() {
-    if (!designer.canAccept() || !journey.can('ACCEPT')) return;
-    const theme = designer.theme || {};
-    data.partyPlan.theme = { name: theme.name || '', source: 'generated', palette: theme.palette || [] };
-    saveData(data);
-    renderPlanCard();
-    sheetThemeName.textContent = theme.name || '';
-
-    const chosenUrls = FACET_ORDER.map(f => designer.chosen[f]).filter(Boolean);
-    state.themeFacets = chosenUrls;
-
-    // Save all generated variations to the library (miss path only, once per design)
-    if (!designer.cached && !designer.saved) {
-      designer.saved = true;
-      const images = [];
-      FACET_ORDER.forEach(facet => ((designer.facets[facet] || {}).images || []).forEach(url => {
-        if (url && url.startsWith('data:')) images.push({ facet, dataUrl: url });
-      }));
-      if (images.length) postJson('/api/save-theme', { key: designer.key, theme, images }); // fire and forget
-    }
-
-    await runExtraction(chosenUrls);
-  }
-
-  // ══════════════════════════════════════
-  //  EXTRACTION → DECIDE
-  // ══════════════════════════════════════
-
-  async function runExtraction(chosenUrls) {
-    if (!journey.send('ACCEPT')) return;
-    clearStageError('theme-screen');
-    const payloads = [];
-    for (const url of chosenUrls) {
-      const parsed = await urlToBase64(url);
-      if (parsed) payloads.push(parsed);
-    }
-    const { items, error } = payloads.length
-      ? await callExtractItems(payloads, [])
-      : { items: [], error: 'could not read the chosen images' };
-
-    if (error || items.length === 0) {
-      journey.send('FAILED');
-      showStageError('theme-screen',
-        error ? `Couldn't spot the pieces in this look (${error}).` : 'No shoppable pieces found in these looks — try different picks or another look.',
-        error ? handleThemeAccepted : null);
-      return;
-    }
-    items.forEach(it => { it.source_url = chosenUrls[it.image_index] || chosenUrls[0]; });
-    state.extractedItems = items;
-    data.extractedItems = items;
-    saveData(data);
-    renderDecideScreen(items);
-    journey.send('EXTRACTED');
-  }
-
-  // fetch any URL (data: or /themes/...) and return { base64, mediaType }, downscaled
-  async function urlToBase64(url) {
-    try {
-      const blob = await (await fetch(url)).blob();
-      const dataUrl = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
-        };
-        img.onerror = reject;
-        img.src = URL.createObjectURL(blob);
-      });
-      return dataUrlToBase64(dataUrl);
-    } catch { return null; }
-  }
-
-  let refreshDecideCta = () => {};
-
-  function renderDecideScreen(items) {
-    $('#decide-sub').textContent = `${items.length} pieces found`;
-    clearStageError('decide-screen');
-    const container = $('#decide-sections');
-    container.innerHTML = '';
-    const selected = new Set();
-
-    const grouped = {};
-    items.forEach((it, i) => {
-      const b = it.bucket || 'accent_decor';
-      (grouped[b] = grouped[b] || []).push(i);
-    });
-
-    BUCKET_ORDER.forEach(bucket => {
-      const idxs = grouped[bucket];
-      if (!idxs || !idxs.length) return;
-      const meta = BUCKET_META[bucket] || { label: bucket, icon: '', color: '#888' };
-      idxs.sort((a, b) => (items[b].importance || 0) - (items[a].importance || 0));
-
-      const section = document.createElement('details');
-      section.className = 'decide-section';
-      section.open = true;
-      const summary = document.createElement('summary');
-      summary.className = 'decide-summary';
-      summary.innerHTML = `<span>${meta.icon} ${escapeHtml(meta.label)}</span><span class="decide-count"></span>`;
-      section.appendChild(summary);
-
-      idxs.forEach(i => {
-        const it = items[i];
-        selected.add(i); // hero pieces pre-checked
-        const row = document.createElement('label');
-        row.className = 'decide-row';
-        const thumb = it.source_url ? buildBboxThumbnailStyle(it.source_url, it.bbox) : '';
-        row.innerHTML = `<input type="checkbox" checked data-i="${i}">
-          ${thumb ? `<span class="decide-thumb" style="${thumb}"></span>` : '<span class="decide-thumb empty"></span>'}
-          <span class="decide-info"><span class="decide-name">${escapeHtml(it.item_name)}</span>
-          <span class="decide-price">${typeof it.estimated_price === 'number' ? formatCurrency(it.estimated_price) : ''}</span></span>`;
-        const cb = row.querySelector('input');
-        cb.addEventListener('change', () => {
-          if (cb.checked) selected.add(i); else selected.delete(i);
-          refreshDecideCta();
-        });
-        section.appendChild(row);
-      });
-      container.appendChild(section);
-    });
-
-    refreshDecideCta = function () {
-      container.querySelectorAll('.decide-section').forEach(sec => {
-        const boxes = sec.querySelectorAll('input[type=checkbox]');
-        const on = Array.from(boxes).filter(b => b.checked).length;
-        const c = sec.querySelector('.decide-count');
-        if (c) c.textContent = `${on} of ${boxes.length}`;
-      });
-      const btn = $('#decide-shop');
-      if (journey.state === 'shopping') { btn.disabled = true; btn.textContent = 'Shopping for the best picks…'; return; }
-      btn.disabled = selected.size === 0;
-      btn.textContent = `Find products (${selected.size})`;
-    };
-    refreshDecideCta();
-
-    $('#decide-shop').onclick = () => runShop(Array.from(selected).map(i => items[i]));
-  }
-
-  const decideBackBtn = $('#decide-back');
-  if (decideBackBtn) decideBackBtn.addEventListener('click', () => {
-    // After a reload there is no theme in memory: Back goes Home, not to an empty designer.
-    journey.send('BACK', { hasTheme: designer.status === 'ready' && !!designer.theme });
-  });
-
   // ══════════════════════════════════════
   //  SHOP → CART decision hub
   // ══════════════════════════════════════
-
-  async function runShop(selectedItems) {
-    if (!journey.send('SHOP')) return;
-    clearStageError('decide-screen');
-    refreshDecideCta();
-    const d = await postJson('/api/shop', { items: selectedItems, plan: data.partyPlan });
-    const picks = (d.picks || []).filter(p => p.product);
-    if (d.error || picks.length === 0) {
-      journey.send('FAILED');
-      refreshDecideCta();
-      showStageError('decide-screen',
-        d.error ? `Couldn't find products (${d.error}).` : 'No products matched these pieces — try a different selection.',
-        d.error ? () => runShop(selectedItems) : null);
-      return;
-    }
-    data.partyBucket = M.normalizeCart(picks);
-    data.cartVia = 'theme';
-    saveData(data);
-    updateBucketUI();
-    renderCart();
-    journey.send('SHOPPED');
-    refreshDecideCta();
-  }
 
   function cartSubtotal() {
     return M.subtotal(data.partyBucket);
@@ -1191,27 +836,191 @@
   }
 
   // ══════════════════════════════════════
-  //  MOOD BOARD — real product listings, Pinterest-style
+  //  STREAMING — newline-delimited JSON from the server
+  // ══════════════════════════════════════
+
+  // Calls onEvent per line; return false from it to stop reading.
+  // Resolves { error } on failure (HTTP error, network, or stream error).
+  async function streamNdjson(url, body, onEvent) {
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const type = res.headers.get('content-type') || '';
+      if (!res.ok || !type.includes('ndjson')) {
+        const d = await res.json().catch(() => ({}));
+        return { error: d.detail || d.error || `HTTP ${res.status}` };
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line) { try { if (onEvent(JSON.parse(line)) === false) { reader.cancel(); return {}; } } catch {} }
+        }
+        if (done) break;
+      }
+      return {};
+    } catch (err) {
+      return { error: err.message || 'Network error' };
+    }
+  }
+
+  // A sharper photo / exact product page arrived for a pick that's on screen.
+  function applyImageEvent(pick, ev, tileSel, stillCurrent, persist) {
+    if (ev.link && /^https?:\/\//i.test(ev.link)) {
+      pick.product = { ...pick.product, link: ev.link };
+      const a = document.querySelector(`${tileSel} .board-img`);
+      if (a) { a.href = ev.link; a.target = '_blank'; a.rel = 'noopener'; }
+      persist();
+    }
+    if (!ev.url) return;
+    const hi = new Image();
+    hi.onload = () => {
+      if (!stillCurrent()) return;
+      pick.product = { ...pick.product, thumbnail: ev.url, thumb_small: pick.product.thumbnail };
+      const img = document.querySelector(`${tileSel} img`);
+      if (img) img.src = ev.url;
+      persist();
+    };
+    hi.src = ev.url; // if it never loads, the small photo stays
+  }
+
+  // ══════════════════════════════════════
+  //  DIRECTIONS — 3 looks to pick from
   // ══════════════════════════════════════
   //
-  //  Opt-in while we compare paths: open the app with ?board (or ?board=0
-  //  to go back to AI images). The choice is remembered on this device.
-  //  boarding → board; each tile is a real listing with its store and price.
+  //  directing → directions. The user describes the celebration in their own
+  //  words; the server reads plan details from it and proposes 3 looks, each
+  //  a mini board (1 big + 3 small real products). Tapping one grows it into
+  //  the full board, keeping the pieces already found.
 
-  (function initMode() {
-    const q = new URLSearchParams(location.search);
-    if (q.has('board')) {
-      data.mode = q.get('board') === '0' ? 'images' : 'board';
+  let dirReq = 0;
+  const directionsList = $('#directions-list');
+
+  function lookTile(p, cls) {
+    if (p.pending) return `<div class="look-tile ${cls} board-skel"></div>`;
+    if (!p.product) return '';
+    return `<div class="look-tile ${cls}"><img src="${escapeHtml(p.product.thumbnail || '')}" alt="${escapeHtml(p.item_name)}" loading="lazy" onerror="this.style.visibility='hidden'"></div>`;
+  }
+
+  function renderDirectionsLoading() {
+    $('#directions-title').textContent = 'Finding 3 looks…';
+    $('#directions-sub').textContent = 'Real products from real stores';
+    directionsList.innerHTML = [0, 1, 2].map(() => `
+      <div class="look-card look-loading">
+        <div class="look-name board-skel" style="height:22px;width:55%"></div>
+        <div class="look-tiles"><div class="look-tile look-hero board-skel"></div>
+          <div class="look-row"><div class="look-tile board-skel"></div><div class="look-tile board-skel"></div><div class="look-tile board-skel"></div></div></div>
+      </div>`).join('');
+  }
+
+  function renderDirections() {
+    const d = data.directions;
+    if (!d || !d.looks) return;
+    clearStageError('directions-screen');
+    $('#directions-title').textContent = 'Pick a look';
+    $('#directions-sub').textContent = d.text ? `For: ${d.text}` : 'Tap the one that feels right';
+    directionsList.innerHTML = '';
+    d.looks.forEach((look, i) => {
+      const hero = look.picks.find((p) => p.shot === 'setup' && (p.pending || p.product)) || look.picks.find((p) => p.pending || p.product);
+      const rest = look.picks.filter((p) => p !== hero && (p.pending || p.product)).slice(0, 3);
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'look-card';
+      card.dataset.look = i;
+      card.innerHTML = `
+        <div class="look-head"><span class="look-name">${escapeHtml(look.name)}</span><span class="look-go" aria-hidden="true">›</span></div>
+        <div class="look-desc">${escapeHtml(look.description || '')}</div>
+        <div class="look-tiles">
+          ${hero ? lookTile(hero, 'look-hero') : ''}
+          <div class="look-row">${rest.map((p) => lookTile(p, '')).join('')}</div>
+        </div>`;
+      card.addEventListener('click', () => pickDirection(i));
+      directionsList.appendChild(card);
+    });
+    const again = document.createElement('button');
+    again.type = 'button';
+    again.className = 'btn btn-secondary looks-again';
+    again.textContent = 'Show me 3 different looks';
+    again.addEventListener('click', () => startDirections(d.text, { keepPlan: true }));
+    directionsList.appendChild(again);
+  }
+
+  // Returns false if the journey can't start right now.
+  function startDirections(text, opts = {}) {
+    const words = String(text || '').trim();
+    if (!words || !journey.send('DESCRIBE')) return false;
+    const token = ++dirReq;
+    boardReq++; // a board still loading is now stale
+    if (!opts.keepPlan) data.partyPlan = emptyPlan(); // a new celebration starts a new plan
+    clearStageError('directions-screen');
+    renderDirectionsLoading();
+    let looks = null;
+
+    const fail = (msg) => {
+      if (journey.state === 'directing') journey.send('FAILED');
+      directionsList.innerHTML = '';
+      $('#directions-title').textContent = 'Pick a look';
+      $('#directions-sub').textContent = '';
+      showStageError('directions-screen', msg, () => startDirections(words, opts));
+    };
+
+    streamNdjson('/api/directions', { text: words, plan: data.partyPlan }, (ev) => {
+      if (token !== dirReq) return false; // superseded or left
+      if (ev.type === 'plan') {
+        applyPlanUpdate(ev.plan || {});
+      } else if (ev.type === 'directions') {
+        looks = (ev.directions || []).map((d) => ({
+          name: d.name, description: d.description, palette: d.palette || [], signature_motif: d.signature_motif || 'none',
+          picks: (d.pieces || []).map((p) => ({ item_name: p.item_name, bucket: p.bucket, shot: p.shot, pending: true })),
+        }));
+        data.directions = { text: words, looks };
+        renderDirections();
+        journey.send('DIRECTIONS_READY');
+      } else if (ev.type === 'pick' && looks && looks[ev.dir] && looks[ev.dir].picks[ev.index]) {
+        looks[ev.dir].picks[ev.index] = ev.pick;
+        if (journey.state === 'directions') renderDirections();
+      } else if (ev.type === 'image' && looks && looks[ev.dir] && looks[ev.dir].picks[ev.index] && looks[ev.dir].picks[ev.index].product) {
+        applyImageEvent(looks[ev.dir].picks[ev.index], ev, `.look-card[data-look="${ev.dir}"]`,
+          () => token === dirReq, () => saveData(data));
+      }
+      return true;
+    }).then(({ error }) => {
+      if (token !== dirReq) return;
+      if (!looks) return fail(error ? `Couldn't come up with looks (${error}).` : 'No looks came back — try describing it differently.');
+      looks.forEach((l) => { l.picks = l.picks.map((p) => (p.pending ? { ...p, pending: false, product: null } : p)); });
+      if (!looks.some((l) => l.picks.some((p) => p.product))) return fail('No matching products found — try describing it differently.');
+      data.directions = { text: words, looks };
       saveData(data);
-    }
-  })();
-  function isBoardMode() { return data.mode === 'board'; }
-  // Boards built before this fix wrote their name over the user's theme.
+      if (journey.state === 'directions') renderDirections();
+    });
+    return true;
+  }
+
+  function pickDirection(i) {
+    const look = data.directions && data.directions.looks[i];
+    if (!look || !journey.can('PICK')) return;
+    dirReq++; // stop updating the looks screen
+    const seed = look.picks.filter((p) => p.product && !p.pending);
+    startBoard({ direction: { name: look.name, description: look.description, palette: look.palette, signature_motif: look.signature_motif }, seed });
+  }
+
+  const directionsBackBtn = $('#directions-back');
+  if (directionsBackBtn) directionsBackBtn.addEventListener('click', () => { dirReq++; journey.send('BACK'); });
+
+  // ══════════════════════════════════════
+  //  MOOD BOARD — the chosen look as a full board of real products
+  // ══════════════════════════════════════
+
+  // Boards built before the theme fix wrote their name over the user's theme.
   if (data.partyPlan && data.partyPlan.theme && data.partyPlan.theme.source === 'board') {
     data.partyPlan.theme = null;
     saveData(data);
   }
-  if (designThemeBtn && isBoardMode()) designThemeBtn.innerHTML = 'Build my board &rarr;';
 
   let boardReq = 0;
   const boardAddBtn = $('#board-add');
@@ -1268,36 +1077,6 @@
     return tile;
   }
 
-  // Reads the NDJSON stream from /api/moodboard, calling onEvent per line.
-  // Resolves { error } on failure (HTTP error, network, or stream error).
-  async function streamBoard(body, onEvent) {
-    try {
-      const res = await fetch('/api/moodboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const type = res.headers.get('content-type') || '';
-      if (!res.ok || !type.includes('ndjson')) {
-        const d = await res.json().catch(() => ({}));
-        return { error: d.detail || d.error || `HTTP ${res.status}` };
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (value) buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (line) { try { if (onEvent(JSON.parse(line)) === false) { reader.cancel(); return {}; } } catch {} }
-        }
-        if (done) break;
-      }
-      return {};
-    } catch (err) {
-      return { error: err.message || 'Network error' };
-    }
-  }
-
   function renderBoard() {
     const b = data.board;
     if (!b) return;
@@ -1323,17 +1102,18 @@
       (p.shot === 'setup' ? setup : details).appendChild(tile);
     });
 
-    const total = M.subtotal(M.normalizeCart(ready.map(({ p }) => p)));
+    // Same quantities the cart will use (per-guest items scale to the guest count).
+    const total = M.subtotal(M.scaleForGuests(M.normalizeCart(ready.map(({ p }) => p)), data.partyPlan.guestCount));
     boardAddBtn.disabled = ready.length === 0 || loading > 0;
     boardAddBtn.textContent = ready.length ? `Add all to cart · ${formatCurrency(total)}` : 'Add all to cart';
     boardRefreshBtn.disabled = false;
   }
 
   // Returns false if the journey can't start a board right now.
-  // The board appears as soon as the theme is planned; tiles fill in as each
-  // product search returns.
-  function startBoard(pref) {
-    if (!journey.send('DESIGN_BOARD')) return false;
+  // From the 3 looks (PICK) or as a fresh take on the same look (DESIGN_BOARD).
+  // The board appears as soon as it's planned; tiles fill in as each search returns.
+  function startBoard({ direction = null, seed = [] } = {}) {
+    if (!journey.send(journey.state === 'directions' ? 'PICK' : 'DESIGN_BOARD')) return false;
     const token = ++boardReq;
     clearStageError('board-screen');
     renderBoardLoading();
@@ -1350,50 +1130,37 @@
       $('#board-details').innerHTML = '';
       boardAddBtn.disabled = true;
       boardRefreshBtn.disabled = false;
-      showStageError('board-screen', msg, () => startBoard(pref));
+      showStageError('board-screen', msg, () => { if (journey.state === 'board') startBoard({ direction, seed }); });
     };
 
-    streamBoard({ plan: data.partyPlan, theme_preference: pref }, (ev) => {
+    streamNdjson('/api/moodboard', { plan: data.partyPlan, theme_preference: M.themeRequest(data.partyPlan), direction, seed }, (ev) => {
       if (token !== boardReq) return false; // superseded or left
       if (ev.type === 'theme') {
         board = {
           theme: ev.theme || {},
+          direction,
           picks: (ev.pieces || []).map((p) => ({ item_name: p.item_name, bucket: p.bucket, shot: p.shot, pending: true })),
           removed: [],
           budget: data.partyPlan.budget || null,
         };
         data.board = board;
-        // The board's name stays on the board; the plan keeps the theme the user picked.
         renderBoard();
         journey.send('BOARD_READY');
       } else if (ev.type === 'pick' && board && board.picks[ev.index]) {
         board.picks[ev.index] = ev.pick;
         renderBoard();
       } else if (ev.type === 'image' && board && board.picks[ev.index] && board.picks[ev.index].product) {
-        const pick = board.picks[ev.index];
-        if (ev.link && /^https?:\/\//i.test(ev.link)) {
-          pick.product = { ...pick.product, link: ev.link };
-          const a = document.querySelector(`.board-tile[data-index="${ev.index}"] .board-img`);
-          if (a) { a.href = ev.link; a.target = '_blank'; a.rel = 'noopener'; }
-        }
-        if (!ev.url) return true;
-        const hi = new Image();
-        hi.onload = () => {
-          if (token !== boardReq) return;
-          pick.product = { ...pick.product, thumbnail: ev.url, thumb_small: pick.product.thumbnail };
-          const img = document.querySelector(`.board-tile[data-index="${ev.index}"] img`);
-          if (img) img.src = ev.url;
-          if (data.board === board) saveData(data);
-        };
-        hi.src = ev.url; // if it never loads, the small photo stays
+        applyImageEvent(board.picks[ev.index], ev, `.board-tile[data-index="${ev.index}"]`,
+          () => token === boardReq, () => { if (data.board === board) saveData(data); });
       }
       return true;
     }).then(({ error }) => {
       if (token !== boardReq) return;
       if (board) board.picks = board.picks.map((p) => (p.pending ? { ...p, pending: false, product: null } : p)); // stream cut short
       if (error && !board) return fail(`Couldn't build a board (${error}).`);
+      if (!board) return fail('No board came back — try again.');
       const removed = new Set(board.removed || []);
-      if (!board.picks.some((p) => p.product)) return fail('No matching products found — try a different theme.');
+      if (!board.picks.some((p) => p.product)) return fail('No matching products found — try a different look.');
       board.picks = board.picks.filter((p, i) => p.product && !removed.has(i));
       board.removed = [];
       data.board = board;
@@ -1406,22 +1173,27 @@
   if (boardAddBtn) boardAddBtn.addEventListener('click', () => {
     const picks = boardPicks();
     if (!picks.length || !journey.can('ADD_TO_CART')) return;
-    data.partyBucket = M.normalizeCart(picks);
-    data.cartVia = 'board';
+    data.partyBucket = M.scaleForGuests(M.normalizeCart(picks), data.partyPlan.guestCount);
     saveData(data);
     updateBucketUI();
     renderCart();
+    renderHomeCards();
     journey.send('ADD_TO_CART');
+    // Guests decide quantities, so ask now if we don't know yet.
+    if (!data.partyPlan.guestCount) openFieldPicker('guestCount');
   });
-  if (boardRefreshBtn) boardRefreshBtn.addEventListener('click', () => startBoard(M.themeRequest(data.partyPlan)));
+  if (boardRefreshBtn) boardRefreshBtn.addEventListener('click', () => startBoard({ direction: data.board && data.board.direction, seed: [] }));
+  const hasLooks = () => !!(data.directions && data.directions.looks && data.directions.looks.length);
   const boardBackBtn = $('#board-back');
-  if (boardBackBtn) boardBackBtn.addEventListener('click', () => { boardReq++; journey.send('BACK'); });
+  if (boardBackBtn) boardBackBtn.addEventListener('click', () => {
+    boardReq++;
+    journey.send('BACK', { hasDirections: hasLooks() });
+    if (journey.state === 'directions') renderDirections();
+  });
 
   const cartBackBtn = $('#cart-back');
   if (cartBackBtn) cartBackBtn.addEventListener('click', () => journey.send('BACK', {
-    hasItems: state.extractedItems.length > 0,
     hasBoard: !!(data.board && data.board.picks && data.board.picks.length),
-    via: data.cartVia,
   }));
 
   const cartCheckoutBtn = $('#cart-checkout');
@@ -1762,7 +1534,6 @@
   // M.pushMessage so roles always alternate, even after an error.
   function setAgentBusy(busy) {
     if (chatSendBtn) chatSendBtn.disabled = busy;
-    if (homeChatSend) homeChatSend.disabled = busy;
     chatDrawer.classList.toggle('agent-busy', busy);
   }
 
@@ -1832,29 +1603,21 @@
         return { eventType: `type=${v}`, budget: `budget=$${v}`, guestCount: `people=${v}`, setting: `setting=${v}`, themePreference: `theme=${v}`,
           honoreeName: `name=${v}`, honoreeAge: `age=${v}`, partyDate: `date=${v}` }[k];
       });
-      const { ready, missing } = M.planReadiness(data.partyPlan);
       return toolResult(tool,
-        `Cards updated (${recorded.join(', ') || 'no changes'}).` +
-        (invalidatedTheme ? ' The previously designed theme no longer matches and was cleared.' : '') +
-        (ready ? ' Party type and theme are set — you may call create_theme, or invite the user to tap "Design my theme".' : ` Still missing: ${missing.join(', ')}.`));
+        `Plan updated (${recorded.join(', ') || 'no changes'}).` +
+        (invalidatedTheme ? ' The previously chosen theme no longer matches and was cleared.' : '') +
+        (journey.can('DESCRIBE') ? ' You may call show_looks when you know what they are celebrating.' : ''));
     }
 
-    if (tool.name === 'create_theme') {
-      const pref = inp.theme_preference || M.themeRequest(data.partyPlan);
-      if (isBoardMode()) {
-        if (!journey.can('DESIGN_BOARD')) {
-          return toolResult(tool, `Can't build a board right now — the user is ${M.STAGE_DESCRIPTION[journey.state]}.`, true);
-        }
-        closeChatDrawer();
-        startBoard(pref);
-        return toolResult(tool, `Building a mood board of real products for "${pref}".`);
-      }
-      if (!journey.can('DESIGN')) {
-        return toolResult(tool, `Can't open the theme designer right now — the user is ${M.STAGE_DESCRIPTION[journey.state]}. Try again once that finishes.`, true);
+    if (tool.name === 'show_looks') {
+      const text = String(inp.description || '').trim();
+      if (!text) return toolResult(tool, 'show_looks needs a description of the celebration.', true);
+      if (!journey.can('DESCRIBE')) {
+        return toolResult(tool, `Can't show looks right now — the user is ${M.STAGE_DESCRIPTION[journey.state]}. Try again once that finishes.`, true);
       }
       closeChatDrawer();
-      startThemeCreation(pref);
-      return toolResult(tool, `Opened the theme designer for "${pref}". The user is choosing their favorite look per section.`);
+      startDirections(text, { keepPlan: true });
+      return toolResult(tool, `Showing 3 looks for "${text}". The user picks one by tapping it.`);
     }
 
     if (tool.name === 'update_party_bucket') {
@@ -2239,16 +2002,14 @@
   function init() {
     updateBucketUI();
 
-    // Home: cards-first party builder
     renderHomeCards();
-    refreshDesignBtn();
     renderPlanCard();
     if (data.partyPlan && data.partyPlan.theme) {
       sheetThemeName.textContent = data.partyPlan.theme.name || '';
     }
 
     // Rebuild the persisted stages' screens so a resumed journey (and Back) has content.
-    if (state.extractedItems.length) renderDecideScreen(state.extractedItems);
+    if (data.directions) renderDirections();
     if (data.board) renderBoard();
     renderCart();
 

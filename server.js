@@ -461,6 +461,7 @@ const BOARD_PLANNER_SYSTEM = [
   '- For licensed themes, 4-6 pieces carry the franchise (plates, napkins, banner or backdrop, foil balloons, favor bags, cake topper); set licensed true on them and put the franchise name in their search_query. The other pieces are solid-color basics in the franchise colors, licensed false. The at-most-3 motif rule does not apply to licensed themes.',
   '- Never add a character or brand the user did not ask for.',
   '- Scale to the plan: under $150 budget = 8 simple pieces; larger budgets can include richer setup pieces.',
+  '- pack_size: for items used per guest (plates, cups, napkins, favor bags), the typical pack size (e.g. 16 or 24); omit for one-per-party items.',
   '- quantity: packs to buy for the guest count, assuming typical pack sizes (plates/cups/napkins come in 16-24; favor bags in 12-24). Kits, backdrops, toppers and signs: 1. If unsure, 1.',
   '- bucket: one of tabletop, wall_backdrop, accent_decor, activity_favors.',
 ].join('\n');
@@ -487,6 +488,7 @@ const BOARD_TOOL = {
             quantity: { type: 'integer', minimum: 1 },
             licensed: { type: 'boolean', description: 'true when this piece carries the licensed character/franchise the user asked for' },
             personalized: { type: 'boolean', description: 'true for a piece made with the name/age (banner, sign, cake topper)' },
+            pack_size: { type: 'integer', minimum: 1, description: 'Per-guest items only: typical pack size' },
           },
           required: ['item_name', 'bucket', 'shot', 'search_query'],
         },
@@ -550,18 +552,91 @@ async function findBoardProduct(piece, used, misses) {
 //   {type:'image', index, url?, link?} → full-size photo and/or exact product page, when found
 //   {type:'done', subtotal, budget, timings}
 // Errors before the first line are a normal JSON error response.
+// ── Shared: describe the plan for a planner prompt ──
+function planLines(plan = {}) {
+  return `- Occasion: ${plan.eventType || '(not set)'}\n- Guests: ${plan.guestCount || '(not set)'}\n- Budget: ${plan.budget ? '$' + plan.budget : '(not set)'}\n- Setting: ${plan.setting || '(not set)'}` +
+    (plan.honoreeName ? `\n- For: ${String(plan.honoreeName).slice(0, 40)}` : '') +
+    (plan.honoreeAge ? `\n- Turning: ${parseInt(plan.honoreeAge, 10) || ''}` : '') +
+    (plan.partyDate ? `\n- Party date: ${String(plan.partyDate).slice(0, 10)}` : '');
+}
+
+function startNdjson(res) {
+  res.status(200);
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  return (obj) => res.write(JSON.stringify(obj) + '\n');
+}
+
+const pieceSummary = (p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot || 'detail' });
+
+function pickFor(piece, c) {
+  const quantity = Math.max(1, Math.min(20, parseInt(piece.quantity, 10) || 1));
+  const pack = parseInt(piece.pack_size, 10);
+  return {
+    item_name: piece.item_name,
+    bucket: piece.bucket,
+    shot: piece.shot || 'detail',
+    product: c ? { title: c.name, retailer: c.retailer, link: c.url, price: c.price, thumbnail: c.image } : null,
+    personalized: !!(piece.personalized || (c && PERSONALIZED.test(c.name))),
+    pack_size: pack > 0 ? pack : null, // per-guest items: quantity = guests / pack_size
+    quantity,
+    line_total: c ? +(c.price * quantity).toFixed(2) : 0,
+    reason: '',
+  };
+}
+
+// Finds a product for each piece in parallel and streams it as it lands.
+// `extra` is merged into every event (e.g. { dir: 1 } for directions).
+// `lookup(index)` says whether to look for a sharper photo / exact page.
+async function streamPieces(pieces, { send, used, misses, extra = {}, offset = 0, lookup = () => true, onPick = () => {} }) {
+  await Promise.all(pieces.map(async (piece, i) => {
+    const index = i + offset;
+    let c = null;
+    try { c = await findBoardProduct(piece, used, misses); } catch (err) { console.error('[board] search failed:', err.message); }
+    const pick = pickFor(piece, c);
+    onPick(pick);
+    send({ type: 'pick', ...extra, index, pick });
+    if (c && lookup(index, piece)) {
+      try {
+        const found = await findListing(c.name, c.retailer);
+        const ev = { type: 'image', ...extra, index };
+        if (found.image && found.image !== c.image) ev.url = found.image;
+        if (found.link && isSearchLink(c.url)) ev.link = found.link; // exact product page
+        if (ev.url || ev.link) send(ev);
+      } catch (err) { console.error('[board] full image failed:', err.message); }
+    }
+  }));
+}
+
+// Streams newline-delimited JSON so the phone can paint as results land:
+//   {type:'theme', theme, pieces}  → after the planner (~a few seconds)
+//   {type:'pick', index, pick}     → one per piece, as each search returns
+//   {type:'image', index, url?, link?} → full-size photo and/or exact product page, when found
+//   {type:'done', subtotal, budget, timings}
+// Errors before the first line are a normal JSON error response.
+//
+// With `direction` (one of the 3 looks the user picked) and `seed` (the
+// pieces already found for it), the board keeps that look and those pieces
+// and the planner only adds what completes it.
 app.post('/api/moodboard', async (req, res) => {
-  const { plan = {}, theme_preference } = req.body || {};
+  const { plan = {}, theme_preference, direction = null, seed = [] } = req.body || {};
   if (!ANTHROPIC_KEY) return res.status(500).json({ error: 'ANTHROPIC_API_KEY not configured' });
   const pref = themePreferenceOf(plan, theme_preference);
+  const seedPicks = (Array.isArray(seed) ? seed : []).filter((p) => p && p.product && p.product.title).slice(0, 4);
   const t0 = Date.now();
   let board;
   try {
-    const userMsg = `Party plan:\n- Occasion: ${plan.eventType || '(not set)'}\n- Guests: ${plan.guestCount || '(not set)'}\n- Budget: ${plan.budget ? '$' + plan.budget : '(not set)'}\n- Setting: ${plan.setting || '(not set)'}` +
-      (plan.honoreeName ? `\n- For: ${String(plan.honoreeName).slice(0, 40)}` : '') +
-      (plan.honoreeAge ? `\n- Turning: ${parseInt(plan.honoreeAge, 10) || ''}` : '') +
-      (plan.partyDate ? `\n- Party date: ${String(plan.partyDate).slice(0, 10)}` : '') +
-      `\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
+    let userMsg = `Party plan:\n${planLines(plan)}\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
+    if (direction && direction.name) {
+      userMsg += `\n\nThe user chose this look — keep it exactly (same name, palette and motif):\n` +
+        `- Name: ${String(direction.name).slice(0, 60)}\n- Description: ${String(direction.description || '').slice(0, 300)}\n` +
+        `- Palette: ${(direction.palette || []).slice(0, 5).join(', ')}\n- Motif: ${String(direction.signature_motif || 'none').slice(0, 40)}`;
+      if (seedPicks.length) {
+        userMsg += `\nAlready on the board (do not repeat these kinds of item): ${seedPicks.map((p) => p.item_name).join('; ')}.` +
+          `\nPlan ${Math.max(4, 9 - seedPicks.length)}-${Math.max(5, 10 - seedPicks.length)} MORE pieces that complete the board.`;
+      }
+    }
     board = await callAgentTool({
       system: BOARD_PLANNER_SYSTEM,
       tool: BOARD_TOOL,
@@ -571,61 +646,185 @@ app.post('/api/moodboard', async (req, res) => {
     console.error('[moodboard] planner failed:', err.message);
     return res.status(500).json({ error: 'Mood board failed', detail: err.message, picks: [] });
   }
-  const pieces = (board.pieces || []).slice(0, 10);
-  if (!pieces.length) return res.status(502).json({ error: 'The planner returned no pieces' });
+  const pieces = (board.pieces || []).slice(0, Math.max(0, 10 - seedPicks.length));
+  if (!pieces.length && !seedPicks.length) return res.status(502).json({ error: 'The planner returned no pieces' });
   const tPlan = Date.now() - t0;
+  const send = startNdjson(res);
 
-  res.status(200);
-  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-cache, no-transform');
-  res.setHeader('X-Accel-Buffering', 'no');
-  const send = (obj) => res.write(JSON.stringify(obj) + '\n');
+  const theme = direction && direction.name
+    ? { name: direction.name, description: direction.description || '', palette: direction.palette || [], signature_motif: direction.signature_motif || '' }
+    : { name: board.name, description: board.description || '', palette: board.palette || [], signature_motif: board.signature_motif || '' };
+  send({ type: 'theme', theme, pieces: [...seedPicks, ...pieces].map(pieceSummary) });
 
-  send({
-    type: 'theme',
-    theme: { name: board.name, description: board.description || '', palette: board.palette || [], signature_motif: board.signature_motif || '' },
-    pieces: pieces.map((p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot || 'detail' })),
+  // Seed pieces were already found: send them straight back.
+  const used = new Set();
+  let subtotal = 0;
+  seedPicks.forEach((pick, index) => {
+    used.add(listingKey({ url: pick.product.link, name: pick.product.title }));
+    used.add(String(pick.product.title).toLowerCase().slice(0, 60));
+    subtotal += +(pick.product.price * (pick.quantity || 1)).toFixed(2);
+    send({ type: 'pick', index, pick });
   });
 
-  let subtotal = 0;
-  let tFirst = null;
-  const used = new Set();
+  let tFirst = seedPicks.length ? 0 : null;
   const misses = [];
-  await Promise.all(pieces.map(async (piece, index) => {
-    let c = null;
-    try { c = await findBoardProduct(piece, used, misses); } catch (err) { console.error('[moodboard] search failed:', err.message); }
-    const quantity = Math.max(1, Math.min(20, parseInt(piece.quantity, 10) || 1));
-    const line_total = c ? +(c.price * quantity).toFixed(2) : 0;
-    subtotal += line_total;
-    if (c && tFirst == null) tFirst = Date.now() - t0;
-    send({
-      type: 'pick',
-      index,
-      pick: {
-        item_name: piece.item_name,
-        bucket: piece.bucket,
-        shot: piece.shot || 'detail',
-        product: c ? { title: c.name, retailer: c.retailer, link: c.url, price: c.price, thumbnail: c.image } : null,
-        personalized: !!(piece.personalized || (c && PERSONALIZED.test(c.name))),
-        quantity,
-        line_total,
-        reason: '',
-      },
-    });
-    if (c) {
-      try {
-        const found = await findListing(c.name, c.retailer);
-        const ev = { type: 'image', index };
-        if (found.image && found.image !== c.image) ev.url = found.image;
-        if (found.link && isSearchLink(c.url)) ev.link = found.link; // exact product page
-        if (ev.url || ev.link) send(ev);
-      } catch (err) { console.error('[moodboard] full image failed:', err.message); }
-    }
-  }));
-  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: pieces.length - misses.length, of: pieces.length };
+  await streamPieces(pieces, {
+    send, used, misses, offset: seedPicks.length,
+    onPick: (pick) => { subtotal += pick.line_total; if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
+  });
+  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: pieces.length - misses.length + seedPicks.length, of: pieces.length + seedPicks.length };
   if (misses.length) console.log('[moodboard] no product for', JSON.stringify(misses));
   console.log('[moodboard] timings', JSON.stringify(timings));
   send({ type: 'done', subtotal: +subtotal.toFixed(2), budget: plan.budget || null, timings });
+  res.end();
+});
+
+// ══════════════════════════════════════
+//  DIRECTIONS — 3 looks to choose from
+// ══════════════════════════════════════
+//
+// The user says what they're celebrating in their own words ("golf
+// retirement for my dad, 40 people"). Claude pulls out the plan details
+// they actually said and proposes 3 genuinely different looks, each with
+// 3-4 key pieces. The user picks by looking, not by naming a theme.
+//
+//   {type:'plan', plan}                       → details found in the text
+//   {type:'directions', directions:[{id, name, description, palette, signature_motif, pieces}]}
+//   {type:'pick', dir, index, pick}           → one per piece
+//   {type:'image', dir, index, url?, link?}   → sharper photo for the big piece
+//   {type:'done', timings}
+
+const DIRECTIONS_SYSTEM = [
+  'You are the creative director for Utsav, an app that helps families throw beautiful parties at home with store-bought supplies.',
+  'The user described their celebration in their own words. Do two things.',
+  '',
+  '1. plan: fill ONLY the details the user actually said (occasion, who it is for, age, guest count, budget, indoor/outdoor, date, any theme or vibe they named). Leave everything else out. Never guess.',
+  '',
+  '2. directions: exactly 3 looks the user can choose between by looking at them.',
+  '- Make them clearly different from each other, e.g. one classic and elegant, one bright and playful, one modern and minimal; or, if the user named a theme, three distinct takes on that theme.',
+  '- Every look must fit the occasion and who it is for (a retirement is not a kid\'s birthday).',
+  '- name: 2-4 warm words. description: one short sentence a non-designer understands.',
+  '- palette: 3-4 hex colors. signature_motif: one motif or "none".',
+  '- pieces: exactly 4 that best show the look at a glance: 1 with shot "setup" (balloon garland arch kit, backdrop, or table set) and 3 with shot "detail" (plates, napkins, cups, cake topper, centerpiece, favors, sign).',
+  '- Do not repeat the same item across the three looks.',
+  '',
+  'PIECE RULES',
+  '- search_query: 3-6 plain shopping words: the main color plus the item (e.g. "emerald green paper plates"). No stacked colors or niche adjectives.',
+  '- Never include food.',
+  '- Licensed characters (Paw Patrol, Bluey…) only if the user asked for them; then use official licensed party supplies, set licensed true and put the franchise name in search_query.',
+  '- A personalized piece (name or age banner, sign, cake topper) is welcome when a name or age was given; set personalized true and include "personalized" in search_query, never the actual name.',
+  '- pack_size: for items used per guest (plates, cups, napkins, favor bags), the typical pack size (e.g. 16 or 24); omit for one-per-party items.',
+  '- bucket: one of tabletop, wall_backdrop, accent_decor, activity_favors.',
+].join('\n');
+
+const PIECE_SCHEMA = BOARD_TOOL.input_schema.properties.pieces.items;
+
+const DIRECTIONS_TOOL = {
+  name: 'propose_directions',
+  description: 'Record the plan details the user stated and propose 3 distinct looks with 4 key pieces each.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      plan: {
+        type: 'object',
+        properties: {
+          eventType: { type: 'string', description: 'e.g. "Birthday", "Retirement", "Baby shower"' },
+          honoreeName: { type: 'string' },
+          honoreeAge: { type: 'integer' },
+          guestCount: { type: 'integer' },
+          budget: { type: 'number' },
+          setting: { type: 'string', enum: ['indoor', 'outdoor', 'both'] },
+          partyDate: { type: 'string', description: 'YYYY-MM-DD' },
+          themePreference: { type: 'string', description: 'A theme or vibe the user named, verbatim' },
+        },
+      },
+      directions: {
+        type: 'array',
+        minItems: 3,
+        maxItems: 3,
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            description: { type: 'string' },
+            palette: { type: 'array', items: { type: 'string' } },
+            signature_motif: { type: 'string' },
+            pieces: { type: 'array', items: PIECE_SCHEMA },
+          },
+          required: ['name', 'description', 'palette', 'pieces'],
+        },
+      },
+    },
+    required: ['plan', 'directions'],
+  },
+};
+
+// Keep only plan fields that look right, so a bad extraction can't break the app.
+function cleanPlan(raw = {}) {
+  const out = {};
+  const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  const int = (v, lo, hi) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+  const put = (k, v) => { if (v != null) out[k] = v; };
+  put('eventType', str(raw.eventType, 40));
+  put('honoreeName', str(raw.honoreeName, 40));
+  put('honoreeAge', int(raw.honoreeAge, 0, 120));
+  put('guestCount', int(raw.guestCount, 1, 1000));
+  put('budget', int(raw.budget, 10, 100000));
+  if (['indoor', 'outdoor', 'both'].includes(raw.setting)) out.setting = raw.setting;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(raw.partyDate || ''))) out.partyDate = raw.partyDate;
+  put('themePreference', str(raw.themePreference, 80));
+  return out;
+}
+
+app.post('/api/directions', async (req, res) => {
+  const { text = '', plan: known = {} } = req.body || {};
+  if (!ANTHROPIC_KEY) return res.status(500).json({ error: 'ANTHROPIC_API_KEY not configured' });
+  const words = String(text).trim().slice(0, 500);
+  if (!words) return res.status(400).json({ error: 'Tell us what you are celebrating' });
+  const t0 = Date.now();
+  let out;
+  try {
+    const knownLines = Object.keys(cleanPlan(known)).length ? `\n\nAlready known about this party:\n${planLines(known)}` : '';
+    out = await callAgentTool({
+      system: DIRECTIONS_SYSTEM,
+      tool: DIRECTIONS_TOOL,
+      messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}` }],
+      max_tokens: 3000,
+    });
+  } catch (err) {
+    console.error('[directions] planner failed:', err.message);
+    return res.status(500).json({ error: 'Could not come up with looks', detail: err.message });
+  }
+  const directions = (out.directions || []).slice(0, 3).map((d) => ({
+    name: String(d.name || 'A fresh look').slice(0, 60),
+    description: String(d.description || '').slice(0, 300),
+    palette: (d.palette || []).slice(0, 4),
+    signature_motif: d.signature_motif || 'none',
+    pieces: (d.pieces || []).slice(0, 4),
+  })).filter((d) => d.pieces.length);
+  if (!directions.length) return res.status(502).json({ error: 'No looks came back' });
+  const tPlan = Date.now() - t0;
+  const send = startNdjson(res);
+
+  send({ type: 'plan', plan: cleanPlan(out.plan) });
+  send({
+    type: 'directions',
+    directions: directions.map((d, id) => ({ id, name: d.name, description: d.description, palette: d.palette, signature_motif: d.signature_motif, pieces: d.pieces.map(pieceSummary) })),
+  });
+
+  const used = new Set(); // no listing appears in two looks
+  const misses = [];
+  let tFirst = null;
+  await Promise.all(directions.map((d, dir) => streamPieces(d.pieces, {
+    send, used, misses, extra: { dir },
+    lookup: (index, piece) => piece.shot === 'setup', // sharp photo for the big tile only
+    onPick: (pick) => { if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
+  })));
+  const total = directions.reduce((n, d) => n + d.pieces.length, 0);
+  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: total - misses.length, of: total };
+  if (misses.length) console.log('[directions] no product for', JSON.stringify(misses));
+  console.log('[directions] timings', JSON.stringify(timings));
+  send({ type: 'done', timings });
   res.end();
 });
 
@@ -635,5 +834,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct };
+app._board = { boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
 module.exports = app;

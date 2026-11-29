@@ -65,61 +65,65 @@
   }
 
   // ══════════════════════════════════════
-  //  Journey: home → theme → extracting → decide → shopping → cart
+  //  Journey: home → directing → directions → boarding → board → cart
   // ══════════════════════════════════════
+  //
+  //  home        "What are we celebrating?" — one line, nothing else required
+  //  directing   waiting for 3 looks (plan details are read from the words)
+  //  directions  pick a look by looking at it (3 mini boards)
+  //  boarding    the chosen look grows into a full board
+  //  board       real products, each with store and price
+  //  cart        guests and budget asked here, where they change the total
+  //
+  //  Guards read from the payload: hasDirections (3 looks in memory),
+  //  hasBoard (a board in memory).
 
   const JOURNEY = {
     id: 'journey',
     initial: 'home',
     states: {
-      home:       { on: { DESIGN: 'theme', DESIGN_BOARD: 'boarding', OPEN_CART: 'cart' } },
-      theme:      { on: { DESIGN: 'theme', BACK: 'home', ACCEPT: 'extracting' } },
-      extracting: { on: { EXTRACTED: 'decide', FAILED: 'theme' } },
-      decide:     { on: { DESIGN: 'theme', BACK: (p) => (p.hasTheme ? 'theme' : 'home'), SHOP: 'shopping', OPEN_CART: 'cart' } },
-      shopping:   { on: { SHOPPED: 'cart', FAILED: 'decide' } },
-      cart:       { on: { DESIGN: 'theme', DESIGN_BOARD: 'boarding', BACK: (p) => (p.via === 'board' && p.hasBoard ? 'board' : (p.hasItems ? 'decide' : 'home')), CHECKOUT: 'home', HOME: 'home' } },
-      // Mood-board path: real product listings instead of AI images.
-      boarding:   { on: { BOARD_READY: 'board', FAILED: 'board', BACK: 'home' } },
-      board:      { on: { BACK: 'home', DESIGN_BOARD: 'boarding', ADD_TO_CART: 'cart', OPEN_CART: 'cart' } },
+      home:       { on: { DESCRIBE: 'directing', OPEN_CART: 'cart' } },
+      directing:  { on: { DIRECTIONS_READY: 'directions', FAILED: 'directions', BACK: 'home' } },
+      directions: { on: { BACK: 'home', DESCRIBE: 'directing', PICK: 'boarding', OPEN_CART: 'cart' } },
+      boarding:   { on: { BOARD_READY: 'board', FAILED: 'board', BACK: (p) => (p.hasDirections ? 'directions' : 'home') } },
+      board:      { on: { BACK: (p) => (p.hasDirections ? 'directions' : 'home'), DESIGN_BOARD: 'boarding', ADD_TO_CART: 'cart', OPEN_CART: 'cart', DESCRIBE: 'directing' } },
+      cart:       { on: { BACK: (p) => (p.hasBoard ? 'board' : 'home'), CHECKOUT: 'home', HOME: 'home', DESCRIBE: 'directing' } },
     },
   };
 
   // Which DOM surface each stage shows. Exactly one is visible at a time.
   const STAGE_SURFACE = {
     home: 'landing-overlay',
-    theme: 'theme-screen',
-    extracting: 'theme-screen',
-    decide: 'decide-screen',
-    shopping: 'decide-screen',
-    cart: 'cart-screen',
+    directing: 'directions-screen',
+    directions: 'directions-screen',
     boarding: 'board-screen',
     board: 'board-screen',
+    cart: 'cart-screen',
   };
 
   // Human/agent-readable description of each stage.
   const STAGE_DESCRIPTION = {
-    home: 'filling in the Party Plan cards',
-    theme: 'choosing one look per facet in the theme designer',
-    extracting: 'waiting while hero pieces are detected from the chosen images',
-    decide: 'choosing which detected pieces to shop for',
-    shopping: 'waiting while products are found',
-    cart: 'reviewing their cart (quantities, budget, checkout)',
-    boarding: 'waiting while a mood board of real products is put together',
+    home: 'telling us what they are celebrating',
+    directing: 'waiting while 3 looks are put together',
+    directions: 'choosing between 3 looks (each a small board of real products)',
+    boarding: 'waiting while the chosen look grows into a full board of real products',
     board: 'browsing a mood board of real products (each with its store and price)',
+    cart: 'reviewing their cart (guests, quantities, budget, checkout)',
   };
 
   // Transient stages can't survive a reload (their inputs live in memory).
   // Resume to the nearest stage whose inputs are persisted.
   function resumeStage(saved, persisted) {
-    const hasItems = !!(persisted && persisted.extractedItems && persisted.extractedItems.length);
-    const hasCart = !!(persisted && persisted.partyBucket && persisted.partyBucket.length);
-    const hasBoard = !!(persisted && persisted.board && persisted.board.picks && persisted.board.picks.length);
+    const p = persisted || {};
+    const hasCart = !!(p.partyBucket && p.partyBucket.length);
+    const hasBoard = !!(p.board && p.board.picks && p.board.picks.length);
+    const hasDirections = !!(p.directions && p.directions.looks && p.directions.looks.length);
     switch (saved) {
-      case 'cart': return hasCart ? 'cart' : (hasItems ? 'decide' : (hasBoard ? 'board' : 'home'));
+      case 'cart': return hasCart ? 'cart' : (hasBoard ? 'board' : (hasDirections ? 'directions' : 'home'));
       case 'board':
-      case 'boarding': return hasBoard ? 'board' : 'home';
-      case 'decide':
-      case 'shopping': return hasItems ? 'decide' : 'home';
+      case 'boarding': return hasBoard ? 'board' : (hasDirections ? 'directions' : 'home');
+      case 'directions':
+      case 'directing': return hasDirections ? 'directions' : 'home';
       default: return 'home';
     }
   }
@@ -203,6 +207,14 @@
         thumbnail: (legacy ? l.image : p.thumbnail) || '',
       },
     };
+  }
+
+  // Per-guest items (plates, cups, napkins, favor bags) carry a pack size;
+  // once we know the guest count, buy enough packs. Others keep their quantity.
+  function scaleForGuests(lines, guests) {
+    const g = parseInt(guests, 10);
+    if (!(g > 0)) return lines;
+    return lines.map((l) => (l.pack_size > 0 ? { ...l, quantity: Math.max(1, Math.ceil(g / l.pack_size)) } : l));
   }
 
   function normalizeCart(lines) { return (Array.isArray(lines) ? lines : []).map(normalizeLine).filter(Boolean); }
@@ -321,7 +333,7 @@
     createMachine,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,
-    normalizeLine, normalizeCart, lineTotal, subtotal, toCheckoutItems, findLineByName, budgetStatus,
+    normalizeLine, normalizeCart, scaleForGuests, lineTotal, subtotal, toCheckoutItems, findLineByName, budgetStatus,
     MAX_AGENT_TURNS, AGENT, createAgent, pushMessage, messagesFromTranscript,
     MAX_REGENERATIONS, FACETS, createDesigner,
   };

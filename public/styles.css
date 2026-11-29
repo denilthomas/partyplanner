@@ -3347,3 +3347,37 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .pp-details { display: grid; gap: 12px; }
 .pp-detail { display: grid; gap: 6px; font-size: 0.85rem; color: var(--text-light); }
 .pp-detail input { width: 100%; box-sizing: border-box; }
+
+/* ══════════════════════════════════════
+   HOME — one line + occasion chips
+   ══════════════════════════════════════ */
+.home-occasions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.home-occasions .pp-chip { font-size: 0.9rem; }
+.home-chat-actions > span { flex: 1; }
+
+/* ══════════════════════════════════════
+   DIRECTIONS — 3 looks, each a mini board
+   ══════════════════════════════════════ */
+.directions-list { display: grid; gap: 16px; padding-bottom: 16px; }
+.look-card {
+  display: block; width: 100%; text-align: left; padding: 14px; border: 1px solid var(--border);
+  border-radius: 18px; background: var(--surface); box-shadow: var(--shadow); cursor: pointer;
+  font: inherit; color: inherit; transition: transform .15s ease, box-shadow .15s ease;
+}
+.look-card:active { transform: scale(0.985); }
+.look-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.look-name { font-family: 'Fraunces', Georgia, serif; font-size: 1.2rem; font-weight: 600; line-height: 1.2; }
+.look-go { font-size: 1.4rem; color: var(--text-light); }
+.look-desc { margin: 4px 0 10px; font-size: 0.85rem; color: var(--text-light); line-height: 1.35; }
+.look-tiles { display: grid; gap: 6px; }
+.look-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.look-tile { position: relative; overflow: hidden; border-radius: 10px; background: var(--surface-2); aspect-ratio: 1 / 1; }
+.look-tile.look-hero { aspect-ratio: 16 / 10; }
+.look-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.look-loading .look-name { border-radius: 6px; margin-bottom: 10px; display: block; }
+.looks-again { justify-self: center; margin-top: 4px; }
+
+/* ══════════════════════════════════════
+   CART — guests & budget rows on top
+   ══════════════════════════════════════ */
+.cart-plan { margin-bottom: 14px; }

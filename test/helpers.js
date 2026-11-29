@@ -32,21 +32,44 @@ async function startServer() {
 
 const PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-const FIXTURES = {
-  theme: {
-    cached: false, key: 'birthday::boho',
-    theme: { name: 'Boho Bloom', palette: ['#d4a373', '#faedcd'], style_anchor: 'warm boho' },
-    facets: [{ facet: 'backdrop', prompt: 'b' }, { facet: 'table', prompt: 't' }, { facet: 'accent', prompt: 'a' }],
-  },
-  items: [
-    { item_name: 'Balloon garland', bucket: 'wall_backdrop', importance: 5, estimated_price: 30, search_query: 'boho balloon garland', image_index: 0, bbox: [0, 0, 500, 500] },
-    { item_name: 'Rattan plates', bucket: 'tabletop', importance: 4, estimated_price: 12, search_query: 'rattan plates', image_index: 1 },
-  ],
-  picks: [
-    { item_name: 'Balloon garland', bucket: 'wall_backdrop', product: { title: 'Garland Kit', retailer: 'Amazon.com', link: 'https://example.com/g', price: 25, thumbnail: '' }, quantity: 1, reason: 'Best kit' },
-    { item_name: 'Rattan plates', bucket: 'tabletop', product: { title: 'Plate pack', retailer: 'Target', link: 'https://example.com/p', price: 10, thumbnail: '' }, quantity: 3, reason: '3 packs for 40' },
-  ],
-};
+const prod = (title, retailer, price, link) => ({ title, retailer, price, link: link || `https://www.example.com/${encodeURIComponent(title)}`, thumbnail: PX });
+const pick = (item_name, shot, product, extra = {}) => ({ item_name, bucket: shot === 'setup' ? 'wall_backdrop' : 'tabletop', shot, product, quantity: 1, ...extra });
+
+// Three looks for "Retirement", 2 pieces each, and one extra piece the full board adds.
+const LOOKS = [
+  { name: 'Country Club Classic', description: 'Emerald and gold, like the 19th hole.', palette: ['#1f5c3a', '#c9a227'], signature_motif: 'golf',
+    picks: [pick('emerald balloon garland kit', 'setup', prod('Emerald Gold Garland Kit', 'Amazon', 25)), pick('emerald paper plates', 'detail', prod('Emerald Plates 24ct', 'Target', 10), { pack_size: 24 })] },
+  { name: 'Hole in One Fun', description: 'Bright greens and playful flags.', palette: ['#4caf50', '#ffffff'], signature_motif: 'flags',
+    picks: [pick('green white backdrop', 'setup', prod('Green Stripe Backdrop', 'Walmart', 30)), pick('golf flag napkins', 'detail', prod('Golf Flag Napkins', 'Etsy', 6))] },
+  { name: 'Modern Fairway', description: 'Sage, cream and clean lines.', palette: ['#9cb79b', '#faf7f0'], signature_motif: 'none',
+    picks: [pick('sage table set', 'setup', prod('Sage Table Set', 'Target', 40)), pick('sage cups', 'detail', prod('Sage Cups 20ct', 'Amazon', 8), { pack_size: 20 })] },
+];
+const EXTRA = pick('scorecard welcome sign', 'detail', prod('Scorecard Welcome Sign', 'Etsy', 5));
+
+// The /api/directions stream: plan details, 3 looks, then each look's products.
+function looksStream(plan = { eventType: 'Retirement' }, looks = LOOKS) {
+  return [
+    { type: 'plan', plan },
+    { type: 'directions', directions: looks.map((l, id) => ({ id, name: l.name, description: l.description, palette: l.palette, signature_motif: l.signature_motif,
+      pieces: l.picks.map((p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot })) })) },
+    ...looks.flatMap((l, dir) => l.picks.map((p, index) => ({ type: 'pick', dir, index, pick: p }))),
+    { type: 'done', timings: {} },
+  ];
+}
+
+// The /api/moodboard stream for a chosen look: its pieces come back first, then the extra.
+function boardStream(body, extra = [EXTRA]) {
+  const seed = body.seed || [];
+  const theme = body.direction || { name: 'Board', description: '', palette: [] };
+  const all = [...seed, ...extra];
+  return [
+    { type: 'theme', theme, pieces: all.map((p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot })) },
+    ...all.map((p, index) => ({ type: 'pick', index, pick: p })),
+    { type: 'done', subtotal: 0, budget: null },
+  ];
+}
+
+const FIXTURES = { LOOKS, EXTRA };
 
 /**
  * Open the app with mocked AI endpoints.
@@ -63,11 +86,8 @@ async function openApp(browser, baseUrl, opts = {}) {
   page.on('dialog', async (d) => { errors.push('dialog: ' + d.message()); await d.dismiss(); });
 
   const defaults = {
-    '/api/create-theme': () => ({ json: FIXTURES.theme }),
-    '/api/generate-image': () => ({ json: { images: [PX, PX, PX] } }),
-    '/api/save-theme': () => ({ json: { id: 'x', images: [] } }),
-    '/api/extract-items': () => ({ json: { items: FIXTURES.items } }),
-    '/api/shop': () => ({ json: { picks: FIXTURES.picks, subtotal: 55, budget: 200 } }),
+    '/api/directions': () => ({ ndjson: looksStream() }),
+    '/api/moodboard': (body) => ({ ndjson: boardStream(body) }),
     '/api/chat': () => ({ json: { content: [{ type: 'text', text: 'ok' }] } }),
   };
   const routes = { ...defaults, ...(opts.routes || {}) };
@@ -97,30 +117,12 @@ async function openApp(browser, baseUrl, opts = {}) {
     }
   }, opts.storage || null);
   await page.goto(baseUrl + '/', { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#plan-cards .pp-row');
+  await ready(page);
   return { page, calls, errors };
 }
 
 const visible = (page, sel) => page.$eval(sel, (el) => !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none').catch(() => false);
 const text = (page, sel) => page.$eval(sel, (el) => el.textContent.trim());
-
-// Plan fields are compact rows; a row opens the chooser where the chips live.
-// cardIndex: 0 type · 1 budget · 2 people · 3 setting · 4 theme
-async function clickChip(page, cardIndex, label) {
-  await page.evaluate((i) => document.querySelectorAll('#plan-cards .pp-row')[i].click(), cardIndex);
-  await page.waitForSelector('#field-picker:not(.hidden) .pp-chip');
-  await page.evaluate((l) => {
-    const c = [...document.querySelectorAll('#field-picker .pp-chip')].find((b) => b.textContent === l);
-    if (!c) throw new Error('no chip ' + l);
-    c.click();
-  }, label);
-}
-
-async function fillPlan(page) {
-  await clickChip(page, 0, 'Birthday');
-  await clickChip(page, 1, '$100–300');
-  await clickChip(page, 4, 'Boho');
-}
 
 // Programmatic tap (logic only — see realTap for hit-testing).
 async function tap(page, sel) {
@@ -142,20 +144,46 @@ async function waitFor(page, fn, ...args) {
   return page.waitForFunction(fn, { timeout: 5000 }, ...args);
 }
 
-// Drive home → theme → decide → cart with fixtures.
+// The app has booted (home chips rendered).
+async function ready(page) {
+  await page.waitForSelector('#home-occasions .pp-chip');
+}
+
+const stage = (page) => page.evaluate(() => document.body.dataset.stage);
+
+// Home: tap an occasion chip (or type a description) → wait for the 3 looks.
+async function startLooks(page, occasion = 'Retirement', { typed = false } = {}) {
+  if (typed) {
+    await page.type('#home-chat-input', occasion);
+    await tap(page, '#home-chat-send');
+  } else {
+    await page.evaluate((o) => {
+      const c = [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === o);
+      if (!c) throw new Error('no occasion chip ' + o);
+      c.click();
+    }, occasion);
+  }
+  await waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelectorAll('.look-card').length === 3
+    && !document.querySelector('.look-card .board-skel'));
+}
+
+// Looks → tap one → wait for the full board to finish.
+async function pickLook(page, i = 0) {
+  await page.$eval(`.look-card[data-look="${i}"]`, (el) => el.click());
+  await waitFor(page, () => document.body.dataset.stage === 'board' && !document.querySelector('#board-add').disabled);
+}
+
+// Drive home → looks → board → cart; closes the guests question if it opens.
 async function reachCart(page) {
-  await fillPlan(page);
-  await tap(page, '#design-theme-btn');
-  await waitFor(page, () => !document.querySelector('#theme-use').disabled);
-  await tap(page, '#theme-use');
-  await waitFor(page, () => !document.querySelector('#decide-screen').classList.contains('hidden'));
-  await waitFor(page, () => !document.querySelector('#decide-shop').disabled);
-  await tap(page, '#decide-shop');
-  await waitFor(page, () => !document.querySelector('#cart-screen').classList.contains('hidden'));
+  await startLooks(page);
+  await pickLook(page, 0);
+  await tap(page, '#board-add');
+  await waitFor(page, () => document.body.dataset.stage === 'cart');
+  if (await visible(page, '#field-picker')) await tap(page, '#field-picker-done');
 }
 
 async function launch() {
   return puppeteer.launch({ headless: true, executablePath: findChrome(), args: ['--no-sandbox'] });
 }
 
-module.exports = { startServer, openApp, launch, visible, text, fillPlan, reachCart, waitFor, clickChip, tap, hitTarget, FIXTURES, PX };
+module.exports = { startServer, openApp, launch, ready, stage, visible, text, startLooks, pickLook, reachCart, waitFor, tap, hitTarget, looksStream, boardStream, FIXTURES, PX };
