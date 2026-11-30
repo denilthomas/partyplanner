@@ -11,7 +11,7 @@
 
 const SERPER_API_KEY = process.env.SERPER_API_KEY || '';
 
-const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 4000;
+const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 10000; // shopping searches can take several seconds under load
 
 const IMAGES_ENDPOINT = 'https://google.serper.dev/images';
 const SHOPPING_ENDPOINT = 'https://google.serper.dev/shopping';
@@ -102,13 +102,16 @@ async function serperPostNow(endpoint, body) {
       signal: AbortSignal.timeout(SERPER_TIMEOUT_MS),
     });
     let res;
+    const t0 = Date.now();
     try { res = await attempt(); } catch (err) {
       console.error(`[serper] ${endpoint} ${err.name === 'TimeoutError' ? 'timed out' : 'failed'}, retrying`);
       res = await attempt();
     }
 
+    const ms = Date.now() - t0;
+    if (ms > 3000) console.log(`[serper] slow: ${ms}ms for "${String(body.q).slice(0, 60)}"`);
     if (!res.ok) {
-      console.error(`[serper] ${endpoint} returned ${res.status}`);
+      console.error(`[serper] ${endpoint} returned ${res.status}${res.status === 403 || res.status === 429 ? ' (rate limit or out of credits?)' : ''}`);
       return null;
     }
 

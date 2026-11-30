@@ -178,15 +178,13 @@ test('personalized listings are kept and tagged; name and age reach the planner'
   assert.ok(picks.every((p) => typeof p.personalized === 'boolean'));
 });
 
-test('licensed pieces come only from big stores; the planner is told to keep the franchise', async () => {
+test('any approved store is fine for licensed pieces (the store polices trademarks); the planner keeps the franchise', async () => {
   const { boardCandidate } = require('../server.js')._board;
   const cands = [
     { name: 'Paw Patrol plates', price: 8, retailer: 'Etsy', image: 'e' },
     { name: 'Paw Patrol plates', price: 9, retailer: 'Target', image: 't' },
   ];
-  assert.equal(boardCandidate(cands, { licensed: true }).retailer, 'Target');
-  assert.equal(boardCandidate(cands, { licensed: false }).retailer, 'Etsy');
-  assert.equal(boardCandidate([cands[0]], { licensed: true }), null);
+  assert.equal(boardCandidate(cands, { licensed: true }).retailer, 'Etsy');
   const { BOARD_PLANNER_SYSTEM } = require('../server.js')._board;
   assert.match(BOARD_PLANNER_SYSTEM, /OFFICIAL licensed party supplies/);
   assert.doesNotMatch(BOARD_PLANNER_SYSTEM, /Never include licensed characters/);

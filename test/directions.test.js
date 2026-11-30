@@ -173,10 +173,41 @@ test('each look gets today\'s date (for the season), a fixed job, name candidate
   await post('/api/directions', { text: 'Retirement.' });
   const body = anthropicCalls.at(-1);
   assert.match(body.messages[0].content, /Today is \d{4}-\d{2}-\d{2}\./);
-  assert.ok(body.tools[0].input_schema.properties.look.required.includes('name_options'));
+  assert.ok(body.tools[0].input_schema.properties.look.properties.name_source, 'says whether the name came from the bank');
+  assert.equal(body.model, 'claude-haiku-4-5', 'looks are written by the fast model');
   assert.match(LOOK_ROLES.find((r) => r.key === 'twist').brief, /season of the party date/);
   assert.match(LOOK_ROLES.find((r) => r.key === 'minimal').brief, /No balloons/);
+  assert.match(LOOK_ROLES.find((r) => r.key === 'minimal').brief, /not white by default/);
   assert.match(LOOK_ROLES.find((r) => r.key === 'classic').brief, /balloon/);
   assert.match(DIRECTIONS_SYSTEM, /dessert table: themed cupcake stand/);
   assert.match(DIRECTIONS_SYSTEM, /Never niche colors/);
+});
+
+test('the name bank goes to every look; a kid\'s interest party gets playful jobs', async () => {
+  anthropicCalls.length = 0;
+  await post('/api/directions', { text: 'Birthday for Ezra (a kid). Into: Superheroes.', plan: { eventType: 'Birthday', honoreeName: 'Ezra', themePreference: 'Superheroes' } });
+  assert.equal(anthropicCalls.length, 3);
+  for (const c of anthropicCalls) {
+    assert.match(c.messages[0].content, /NAME BANK \(best first\):\n1\. Ezra's Super Power Hour\n2\. Calling All Heroes/);
+  }
+  const jobs = anthropicCalls.map((c) => (c.messages[0].content.match(/look \d of 3 — (\w+)/) || [])[1]).sort();
+  assert.deepEqual(jobs, ['ALL', 'BOLD', 'PLAY'], 'no white-and-cream minimal for a superhero kid');
+});
+
+test('which jobs: kids\' interests vs showers, 1st birthdays and grown-ups', () => {
+  const { rolesFor, KID_ROLES, LOOK_ROLES } = require('../server.js')._board;
+  assert.equal(rolesFor('Birthday for Leo, turning 6. Into: Dinosaurs.', { honoreeAge: 6 }), KID_ROLES);
+  assert.equal(rolesFor('dinosaur birthday for my 4 year old son', {}), KID_ROLES);
+  assert.equal(rolesFor('Birthday, turning 1.', { honoreeAge: 1 }), LOOK_ROLES, '1st birthday: parents\' taste and the season');
+  assert.equal(rolesFor('Baby shower with cherry on top theme', {}), LOOK_ROLES);
+  assert.equal(rolesFor('golf retirement for my dad', {}), LOOK_ROLES);
+  assert.equal(rolesFor('50th birthday, golf', { honoreeAge: 50 }), LOOK_ROLES);
+});
+
+test('a motif becomes a clean search word', () => {
+  const { cleanMotif } = require('../server.js')._board;
+  assert.equal(cleanMotif('comic burst / superhero shield'), 'comic burst');
+  assert.equal(cleanMotif('Cherries'), 'cherries');
+  assert.equal(cleanMotif('none'), '');
+  assert.equal(cleanMotif('bows and ribbons'), 'bows');
 });

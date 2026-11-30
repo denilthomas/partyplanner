@@ -5,6 +5,7 @@ const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
 const { searchProducts, searchKits, findListing, isSearchLink } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
+const { candidates: nameCandidates } = require('./lib/names');
 const { buildCheckoutPlan, createUCPCheckout, completeUCPCheckout } = require('./mcp-servers/ucp-checkout');
 
 const app = express();
@@ -36,6 +37,7 @@ app.get('/api/health', (req, res) => {
     // Which models will be tried, in order (no secrets).
     models: {
       claude: AGENT_MODEL,
+      looks: looksModel, // writes the 3 looks
       fitCheck: fitEnabled() ? fitModel : 'off', // checks each pick fits the party
       geminiVision: geminiModelsFor('vision'),
       geminiImage: geminiModelsFor('image'),
@@ -560,9 +562,8 @@ const BOARD_TOOL = {
 // often the centerpiece. We tag them so the app can treat them differently.
 const PERSONALIZED = /\b(custom(i[sz]ed|izable)?|personali[sz]ed|personali[sz]able|your (name|text|photo)|any (name|age)|monogram(med)?|name banner|made to order)\b/i;
 
-// Licensed pieces only from big stores that sell official merchandise;
-// marketplace sellers are where knock-offs live.
-const LICENSED_STORES = new Set(['Target', 'Walmart', 'Amazon']);
+// Any real listing at an approved store is fine, characters and logos
+// included: policing trademarks is the store's job (Denil's rule).
 
 // `used` holds listings already on this board, so one product never fills
 // two tiles (a garland kit often matches "garland" and "backdrop" searches).
@@ -572,12 +573,10 @@ const titleKey = (c) => String(c.name).toLowerCase().slice(0, 60);
 const isUsed = (c, used) => used.has(listingKey(c)) || used.has(titleKey(c));
 const claim = (c, used) => { used.add(listingKey(c)); used.add(titleKey(c)); return c; };
 
-// Candidates that could go on the board: a photo, a price, the right store
-// for licensed pieces, and not already on this board.
+// Candidates that could go on the board: a photo, a price, and not
+// already on this board.
 function eligible(candidates, piece = {}, used = new Set()) {
-  return candidates.filter((c) => c.image && c.price > 0
-    && (!piece.licensed || LICENSED_STORES.has(c.retailer))
-    && !isUsed(c, used));
+  return candidates.filter((c) => c.image && c.price > 0 && !isUsed(c, used));
 }
 
 function boardCandidate(candidates, piece = {}, used = new Set()) {
@@ -653,11 +652,20 @@ async function fitCheck(piece, cands, ctx = {}) {
   }
 }
 
+// Plain basics (white plates, gold cups) rarely go wrong, so they skip the
+// check; the big photo and anything themed, licensed or personalized don't.
+function needsFitCheck(piece = {}, ctx = {}) {
+  if (piece.shot === 'setup' || piece.licensed || piece.personalized || ctx.loose) return true;
+  const words = String(ctx.theme || '').toLowerCase().split(/\s+/).filter((w) => w.length > 3);
+  const q = `${piece.search_query || ''} ${piece.item_name || ''}`.toLowerCase();
+  return words.some((w) => q.includes(w.replace(/(ies|es|s)$/, '')));
+}
+
 // Pick from one search's results: the fit check's choice, else search order.
 async function chooseFrom(results, piece, used, ctx) {
   const cands = eligible(results, piece, used).slice(0, withPhotoLimit(piece));
   if (!cands.length) return { c: null, rejected: false };
-  const i = await fitCheck(piece, cands, ctx);
+  const i = needsFitCheck(piece, ctx) ? await fitCheck(piece, cands, ctx) : null;
   if (i === -1) return { c: null, rejected: true };
   const order = i == null ? cands : [cands[i], ...cands.filter((_, k) => k !== i)];
   const c = order.find((x) => !isUsed(x, used)); // another piece may have claimed it meanwhile
@@ -732,6 +740,14 @@ function startNdjson(res) {
   return (obj) => res.write(JSON.stringify(obj) + '\n');
 }
 
+// A motif becomes a search word: "comic burst / superhero shield" → "comic burst".
+function cleanMotif(m) {
+  const first = String(m || '').split(/\s*(?:\/|,|;|\+|&|\band\b|\bor\b|\bwith\b)\s*/i)[0];
+  const words = first.replace(/[^a-z0-9' -]/gi, ' ').trim().split(/\s+/).filter(Boolean).slice(0, 2);
+  const out = words.join(' ').toLowerCase();
+  return out === 'none' ? '' : out;
+}
+
 // What the fit check needs to know about the party and the look.
 function fitContext(plan = {}, look = {}) {
   return {
@@ -742,7 +758,7 @@ function fitContext(plan = {}, look = {}) {
     description: look.description || null,
     palette: look.palette || [],
     licensed: plan.themePreference || null,
-    theme: (look.signature_motif && look.signature_motif !== 'none' ? look.signature_motif : '') || plan.themePreference || '',
+    theme: cleanMotif(look.signature_motif) || cleanMotif(plan.themePreference) || '',
   };
 }
 
@@ -896,12 +912,32 @@ app.post('/api/moodboard', async (req, res) => {
 
 // Each look has a fixed job, so the three can't come out alike, and each is
 // written by its own Claude call, in parallel, so all three arrive at once.
+// The looks are written by the fast model; names come from the bank, so
+// speed costs little. LOOKS_MODEL can switch it back.
+let looksModel = process.env.LOOKS_MODEL || 'claude-haiku-4-5';
 const LOOK_STAGGER_MS = Number(process.env.LOOK_STAGGER_MS) || 150;
+// Grown-up parties, showers and 1st birthdays.
 const LOOK_ROLES = [
-  { key: 'classic', brief: 'CLASSIC: the theme the way most people picture it, in its signature colors. Amount: full, every zone filled. Style: classic and playful. Statement piece: a balloon garland or balloon arch kit.' },
-  { key: 'twist', brief: 'COLOR TWIST: the same theme in a clearly different palette (its main color must differ from the classic look\'s). For 1st birthdays and grown-up parties take the palette from the season of the party date (or the coming weeks). Amount: balanced. Style: rustic and natural, works outdoors. Statement piece: a backdrop, a flower or table set, or for a shower a throne or accent chair. No balloons.' },
-  { key: 'minimal', brief: 'MINIMAL: a few clean, elegant pieces, mostly white or cream with the theme as a small accent (season-neutral). Style: modern and elegant. Statement piece: big satin bows or ribbon, or a neon sign. No balloons.' },
+  { key: 'classic', brief: 'CLASSIC: the theme the way most people picture it, in its signature colors (season-neutral). Amount: full, every zone filled. Statement piece: a balloon garland or balloon arch kit.' },
+  { key: 'twist', brief: 'COLOR TWIST: the same theme in a clearly different palette (its main color must differ from the classic look\'s). For 1st birthdays and grown-up parties take the palette from the season of the party date (or the coming weeks). Amount: balanced. Statement piece: a backdrop, a flower or table set, or for a shower a throne or accent chair. No balloons.' },
+  { key: 'minimal', brief: 'MINIMAL: fewer, bigger pieces: one statement piece, a simple table and one or two accents (6 pieces is fine). Colors: two taken from the theme itself (cherries → red and white; superheroes → red and navy), not white by default; white or cream only for an elegant shower, wedding or grown-up party. Statement piece: big satin bows or ribbon, or a neon sign. No balloons.' },
 ];
+// A kid's birthday built on what they're into: every look stays fun.
+const KID_ROLES = [
+  { key: 'all_in', brief: 'ALL IN: the theme at full volume: the characters or creatures on most pieces, in their signature bright colors. Amount: full. Statement piece: a balloon garland or arch kit, or a big character backdrop.' },
+  { key: 'bold', brief: 'BOLD COLORS: the theme\'s bright colors carry it; characters on just 2-3 pieces (plates, cake topper, banner), solid-color basics for the rest. Amount: balanced. Statement piece: a backdrop or a big banner. No balloon arch.' },
+  { key: 'play', brief: 'PLAY: the theme as a game: a dino dig, a hero training camp, a space mission, a pup rescue. Activity and favor pieces lead (masks, capes, digging kits, stickers, a photo-prop wall). Amount: balanced. Statement piece: a photo-prop wall, a themed table set or a marquee sign. No balloon arch.' },
+];
+const KID_THEMES = /dino|superhero|hero|spider|batman|paw patrol|bluey|unicorn|princess|mermaid|space|rocket|truck|car|frozen|pirate|dragon|monster|robot|minecraft|pokemon|sonic|mario|lego|safari|jungle|sports|soccer|football|baseball|basketball/i;
+// Which set of jobs: a kid (2-12) whose party is about an interest gets the kid set.
+function rolesFor(text, plan = {}) {
+  const t = `${text} ${plan.eventType || ''} ${plan.themePreference || ''}`;
+  if (!/birthday|bday/i.test(t)) return LOOK_ROLES;
+  const age = parseInt(plan.honoreeAge, 10) || parseInt((t.match(/turning\s+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s+birthday/i) || []).slice(1).find(Boolean), 10) || null;
+  if (age === 1 || (age && age > 12)) return LOOK_ROLES;
+  const kidish = (age && age >= 2) || /\b(kid|little one|son|daughter|toddler)\b|\(a (kid|little one)\)/i.test(t);
+  return kidish && KID_THEMES.test(t) ? KID_ROLES : LOOK_ROLES;
+}
 
 const DIRECTIONS_SYSTEM = [
   'You are the creative director for Utsav, an app that helps families throw beautiful parties at home with store-bought supplies.',
@@ -913,15 +949,15 @@ const DIRECTIONS_SYSTEM = [
   '- Fit the occasion and who it is for (a retirement is not a kid\'s birthday; a 1-year-old is not a 7-year-old). Kids\' birthdays (ages 2-12) follow what the kid is into, not the season.',
   '- Outdoors or backyard: every piece must work outside.',
   '',
-  'NAME: the name sets the tone, so put effort in.',
-  '- Real wordplay or a phrase people actually say, tied to THIS party (occasion, age, season, name), and its pun names the look (bunny → bunnies, pumpkin → pumpkins).',
-  '- The bar, from real parties: "Some BUNNY Turned One", "ONE-derful Trip Around the Sun", "Our Little Pumpkin Is on the Way" (fall baby shower), "A Little Cutie Is on the Way" (summer, clementines), "Three-Rex", "Wild ONE", "Oh Buoy", "Fifty & Fabulous", "Tee\'d Off From Work".',
+  'NAME: the name sets the tone.',
+  '- If the message has a NAME BANK, those names were written by the app\'s owners: use the one that best fits YOUR look, exactly as written, and set name_source "bank". Prefer the name at your own position in the list (look 1 the first, look 2 the second…) when it fits, so the three looks differ.',
+  '- Only if no bank name fits your look, write a new one (name_source "new"): real wordplay or a phrase people actually say, tied to THIS party (occasion, age, season, name), its pun naming the look (bunny → bunnies, pumpkin → pumpkins). The bar: "Some BUNNY Turned One", "ONE-derful Trip Around the Sun", "Our Little Pumpkin Is on the Way", "A Little Cutie Is on the Way", "Three-Rex", "Wild ONE", "Fifty & Fabulous", "Tee\'d Off From Work".',
   '- Never adjective + color + buzzword ("Cool Blue Adventure", "Rainbow Burst", "Golden Elegance"). Banned: adventure, burst, whimsy, whimsical, elegance, dreamy, vibes, oasis, extravaganza, magic, magical.',
   '- Use the person\'s name or age when known. Never guess a gender or relationship the user did not state.',
-  '- name_options: 3 candidates, then name = the best. description: one plain sentence a parent would text a friend ("Red gingham and cherries with a big balloon arch").',
-  '- palette: 3-4 hex colors. signature_motif: one motif (e.g. "cherries") or "none".',
+  '- description: one plain sentence a parent would text a friend ("Red gingham and cherries with a big balloon arch").',
+  '- palette: 3-4 hex colors. signature_motif: one or two plain words a store would use (e.g. "cherries", "superheroes") or "none".',
   '',
-  'PIECES: exactly 8, chosen by zone of the party so the look shows the whole party:',
+  'PIECES: 8 (6 for a minimal look), chosen by zone of the party so the look shows the whole party:',
   '- 1 statement piece from your job, shot "setup", bucket wall_backdrop.',
   '- 2 dessert table: themed cupcake stand, cake topper, cake stand, cupcake toppers or wrappers, dessert plates, treat jars. No food listings, but these pieces bring the desserts into the look.',
   '- 2 tabletop: plates, napkins, cups, tablecloth, centerpiece.',
@@ -943,14 +979,14 @@ const LOOK_SCHEMA = {
   type: 'object',
   properties: {
     occasion: { type: 'string', description: 'The occasion in 1-3 words, e.g. "baby shower", "first birthday", "retirement"' },
-    name_options: { type: 'array', items: { type: 'string' }, description: '3 candidate names, before choosing' },
-    name: { type: 'string', description: 'The best of name_options' },
+    name: { type: 'string', description: 'A name from the NAME BANK, or a new one if none fits' },
+    name_source: { type: 'string', enum: ['bank', 'new'] },
     description: { type: 'string', description: 'One plain sentence: what it actually is' },
     palette: { type: 'array', items: { type: 'string' } },
     signature_motif: { type: 'string' },
     pieces: { type: 'array', items: PIECE_SCHEMA },
   },
-  required: ['name_options', 'name', 'description', 'palette', 'pieces'],
+  required: ['name', 'description', 'palette', 'pieces'],
 };
 
 const PLAN_SCHEMA = {
@@ -970,7 +1006,7 @@ const PLAN_SCHEMA = {
 // Look 0 also records the plan details the user stated (fill only what was said).
 const lookTool = (withPlan) => ({
   name: 'propose_look',
-  description: withPlan ? 'Record the plan details the user stated, then propose your one look with 8 pieces.' : 'Propose your one look with 8 pieces.',
+  description: withPlan ? 'Record the plan details the user stated, then propose your one look.' : 'Propose your one look.',
   input_schema: {
     type: 'object',
     properties: withPlan ? { plan: PLAN_SCHEMA, look: LOOK_SCHEMA } : { look: LOOK_SCHEMA },
@@ -1011,13 +1047,19 @@ app.post('/api/directions', async (req, res) => {
   const knownPlan = cleanPlan(known);
   const knownLines = Object.keys(knownPlan).length ? `\n\nAlready known about this party:\n${planLines(known)}` : '';
   const today = new Date().toISOString().slice(0, 10);
+  const roles = rolesFor(words, knownPlan);
+  const bank = nameCandidates({ text: words, plan: knownPlan });
+  const bankLines = bank.length ? `\n\nNAME BANK (best first):\n${bank.map((n, k) => `${k + 1}. ${n}`).join('\n')}` : '';
+  const names = new Set(); // no two looks share a name
 
   // NDJSON starts with the first thing worth showing, so a total failure
   // can still be a normal error response.
   let send = null;
   let ended = false;
   const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
-  const timings = { first_look_ms: null, first_product_ms: null, total_ms: null, found: [0, 0, 0], of: [0, 0, 0], shown: [false, false, false] };
+  const timings = { model: looksModel, roles: roles.map((r) => r.key), bank: bank.length, first_look_ms: null, first_product_ms: null, total_ms: null,
+    found: [0, 0, 0], of: [0, 0, 0], shown: [false, false, false],
+    look_ms: [null, null, null], written_ms: [null, null, null], done_ms: [null, null, null], name_source: [null, null, null] };
   const misses = [];
   const used = new Set(); // no listing appears in two looks
   let plan = { ...knownPlan };
@@ -1038,7 +1080,7 @@ app.post('/api/directions', async (req, res) => {
     res.end();
   }, Number(process.env.DIRECTIONS_DEADLINE_MS) || 45000);
 
-  const looks = LOOK_ROLES.map(() => ({ sent: false, started: new Set(), tasks: [], ctx: null, found: 0, count: 0 }));
+  const looks = roles.map(() => ({ sent: false, started: new Set(), tasks: [], ctx: null, found: 0, count: 0 }));
 
   const runPiece = async (i, piece) => {
     const L = looks[i];
@@ -1076,12 +1118,17 @@ app.post('/api/directions', async (req, res) => {
     if (!d || !d.name) return;
     if (!L.sent && (d.pieces !== undefined || final)) {
       L.sent = true;
-      const head = { name: bestName(d).slice(0, 60), description: String(d.description || '').slice(0, 300), palette: (d.palette || []).slice(0, 4), signature_motif: d.signature_motif || 'none' };
+      let name = bestName(d).slice(0, 60);
+      if (names.has(name.toLowerCase())) name = bank.find((n) => !names.has(n.toLowerCase())) || name;
+      names.add(name.toLowerCase());
+      timings.name_source[i] = bank.includes(name) ? 'bank' : 'new';
+      const head = { name, description: String(d.description || '').slice(0, 300), palette: (d.palette || []).slice(0, 4), signature_motif: d.signature_motif || 'none' };
       L.ctx = fitContext(plan, head);
       if (!L.ctx.occasion) L.ctx.occasion = d.occasion || null;
       if (timings.first_look_ms == null) timings.first_look_ms = Date.now() - t0;
       timings.shown[i] = true;
-      out({ type: 'look', id: i, role: LOOK_ROLES[i].key, ...head });
+      timings.look_ms[i] = Date.now() - t0;
+      out({ type: 'look', id: i, role: roles[i].key, ...head });
     }
     const pieces = (d.pieces || []).slice(0, 8);
     pieces.forEach((p, j) => {
@@ -1102,24 +1149,31 @@ app.post('/api/directions', async (req, res) => {
       const extra = BACKFILL.slice(0, 4 - L.found + 1).map((item) => ({ item_name: item, bucket: 'accent_decor', shot: 'detail', search_query: `${lead} ${item}`.trim() }));
       await Promise.all(extra.map((p) => runPiece(i, p)));
     }
+    timings.done_ms[i] = Date.now() - t0;
     if (L.sent) out({ type: 'look_done', dir: i, found: L.found });
   };
 
-  await Promise.all(LOOK_ROLES.map(async (role, i) => {
-    const others = LOOK_ROLES.filter((_, k) => k !== i).map((r) => r.key).join(' and ');
+  await Promise.all(roles.map(async (role, i) => {
+    const others = roles.filter((_, k) => k !== i).map((r) => r.key).join(' and ');
     await new Promise((r) => setTimeout(r, i * LOOK_STAGGER_MS)); // a little apart, easier on rate limits
     const write = () => streamAgentTool({
         system: DIRECTIONS_SYSTEM,
         tool: lookTool(i === 0),
-        messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${today}.\n\nYour job, look ${i + 1} of 3 — ${role.brief}\nThe other two looks are ${others}; yours must not share their main color or statement piece.${i === 0 ? '' : '\nLeave the plan to the other looks.'}` }],
+        model: looksModel,
+        messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${today}.${bankLines}\n\nYour job, look ${i + 1} of 3 — ${role.brief}\nThe other two looks are ${others}; yours must not share their main color or statement piece.${i === 0 ? '' : '\nLeave the plan to the other looks.'}` }],
         max_tokens: 1800,
         timeout: 30000, // the whole look is written well within this; tiles start long before
         onPartial: onPartial(i),
       });
     try {
       await write();
+      timings.written_ms[i] = Date.now() - t0;
     } catch (err) {
       console.error(`[directions] look ${i} failed:`, err.message);
+      if (/model/i.test(err.message) && looksModel !== AGENT_MODEL) { // fast model unavailable: use the main one from now on
+        console.error('[directions] falling back to', AGENT_MODEL);
+        looksModel = AGENT_MODEL;
+      }
       if (!looks[i].sent && !ended) { // nothing shown yet: one more try
         await new Promise((r) => setTimeout(r, 800));
         try { await write(); } catch (e2) { console.error(`[directions] look ${i} failed again:`, e2.message); }
@@ -1147,5 +1201,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, streamAgentTool };
+app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool };
 module.exports = app;

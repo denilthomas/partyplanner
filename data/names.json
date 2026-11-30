@@ -1,0 +1,1298 @@
+{
+  "_about": "Party names the looks pick from. {Name} = guest of honor, {Age} = age they're turning. occasions/themes/seasons/ages say when a name fits ('any' = always). requires = words that must appear in what the user said (e.g. 'boy'), so we never guess a gender. Edited by Denil and his wife; Claude writes a new name only when none fits.",
+  "names": [
+    {
+      "name": "Some BUNNY Turned One",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "bunny",
+        "bunnies",
+        "easter",
+        "rabbit"
+      ],
+      "seasons": [
+        "spring"
+      ]
+    },
+    {
+      "name": "ONE-derful Trip Around the Sun",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "any",
+        "sun",
+        "sunshine",
+        "space"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Wild ONE",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "jungle",
+        "safari",
+        "animals",
+        "wild",
+        "lion"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Our Little Cutie Is Turning One",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "clementine",
+        "citrus",
+        "orange",
+        "cutie"
+      ],
+      "seasons": [
+        "summer"
+      ]
+    },
+    {
+      "name": "Our Little Pumpkin Is Turning One",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "pumpkin",
+        "fall",
+        "autumn",
+        "harvest"
+      ],
+      "seasons": [
+        "fall"
+      ]
+    },
+    {
+      "name": "Winter ONEderland",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "winter",
+        "snow",
+        "snowflake",
+        "frozen"
+      ],
+      "seasons": [
+        "winter"
+      ]
+    },
+    {
+      "name": "Berry First Birthday",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "strawberry",
+        "berry",
+        "berries",
+        "fruit"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Sweet ONE",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "donut",
+        "donuts",
+        "ice cream",
+        "candy",
+        "sweets",
+        "cupcake"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "ONE Happy Camper",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "camping",
+        "woodland",
+        "forest",
+        "trees",
+        "outdoors",
+        "bear"
+      ],
+      "seasons": [
+        "spring",
+        "summer",
+        "fall"
+      ]
+    },
+    {
+      "name": "The Big ONE",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "fishing",
+        "fish",
+        "ocean",
+        "surf",
+        "shark"
+      ],
+      "seasons": [
+        "summer",
+        "any"
+      ]
+    },
+    {
+      "name": "{Name}'s ONE-derful Day",
+      "occasions": [
+        "first birthday"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Two Wild",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "jungle",
+        "safari",
+        "animals",
+        "wild"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Two Sweet",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "donut",
+        "ice cream",
+        "candy",
+        "sweets",
+        "cupcake"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Two-tti Frutti",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "fruit",
+        "strawberry",
+        "watermelon",
+        "citrus"
+      ],
+      "seasons": [
+        "summer"
+      ]
+    },
+    {
+      "name": "Two Groovy",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "boho",
+        "retro",
+        "flower",
+        "daisy",
+        "hippie",
+        "groovy"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Two-nado",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "tornado",
+        "twister",
+        "weather",
+        "storm"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Two Fast",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "race car",
+        "racing",
+        "cars",
+        "trucks & cars"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Chugga Chugga Two Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "train",
+        "trains",
+        "choo choo"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Two the Moon",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "space",
+        "moon",
+        "stars",
+        "rocket",
+        "galaxy",
+        "astronaut"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Digging Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "construction",
+        "digger",
+        "excavator",
+        "trucks"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Tea for Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "tea party",
+        "tea"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Tutu Cute",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "ballet",
+        "ballerina",
+        "tutu"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Two Cool",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "ice cream",
+        "popsicle",
+        "popsicles"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Two Rocks",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "rock and roll",
+        "rock",
+        "music",
+        "guitar"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "In Two the Sea",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "ocean",
+        "under the sea",
+        "nautical",
+        "sea",
+        "mermaid",
+        "fish"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Our Little Rookie Is Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "baseball",
+        "sports"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Bibbidi Bobbidi Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "cinderella",
+        "princess",
+        "princesses"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Berry Sweet to Be Two",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        2
+      ],
+      "themes": [
+        "strawberry",
+        "berry",
+        "berries"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "source": "almostmakesperfect.com"
+    },
+    {
+      "name": "Three-Rex",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        3
+      ],
+      "themes": [
+        "dinosaur",
+        "dinosaurs",
+        "dino",
+        "t-rex"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Three Cheers for {Name}",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        3
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "High Five, {Name}!",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        5
+      ],
+      "themes": [
+        "any",
+        "sports"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Dino-Mite at {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "dinosaur",
+        "dinosaurs",
+        "dino"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Roar Into {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "dinosaur",
+        "dinosaurs",
+        "dino",
+        "lion",
+        "jungle"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "{Name}'s Super Power Hour",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "superhero",
+        "superheroes",
+        "hero"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Calling All Heroes",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "superhero",
+        "superheroes",
+        "hero"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "{Name}'s Spidey Sense Party",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "spider-man",
+        "spiderman",
+        "spidey"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Out of This World at {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "space",
+        "rocket",
+        "planets",
+        "astronaut",
+        "galaxy"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Blast Off, {Name}!",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "space",
+        "rocket",
+        "astronaut"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Unicorn Wishes for {Name}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "unicorn",
+        "unicorns"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Your Royal Highness Turns {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "princess",
+        "princesses",
+        "royal",
+        "castle"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Dig In, {Name} Is {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "construction",
+        "trucks",
+        "digger",
+        "excavator"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "{Name}'s Monster Truck Rally",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "monster truck",
+        "trucks",
+        "trucks & cars"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Fast and {Age}-ious",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "race car",
+        "racing",
+        "cars",
+        "trucks & cars"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Shell-ebrate {Name}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "mermaid",
+        "mermaids",
+        "ocean",
+        "under the sea",
+        "beach"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Making Waves at {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "mermaid",
+        "ocean",
+        "surf",
+        "beach",
+        "pool"
+      ],
+      "seasons": [
+        "summer"
+      ]
+    },
+    {
+      "name": "No Party Too Big, No Pup Too Small",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "paw patrol",
+        "puppy",
+        "puppies",
+        "dog"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "For Real Life, {Name} Is {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "bluey"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Snow Much Fun at {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "frozen",
+        "snow",
+        "winter",
+        "snowflake"
+      ],
+      "seasons": [
+        "winter",
+        "any"
+      ]
+    },
+    {
+      "name": "{Name} Is the MVP",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "sports",
+        "soccer",
+        "basketball",
+        "baseball",
+        "football"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Party Animal Turns {Age}",
+      "occasions": [
+        "birthday"
+      ],
+      "themes": [
+        "animals",
+        "safari",
+        "jungle",
+        "zoo",
+        "farm"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Fifty & Fabulous",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        50
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Dirty Thirty",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        30
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Aged to Perfection",
+      "occasions": [
+        "birthday",
+        "anniversary"
+      ],
+      "ages": [
+        30,
+        40,
+        50,
+        60,
+        70,
+        80
+      ],
+      "themes": [
+        "any",
+        "wine",
+        "whiskey"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Cheers to {Age} Years",
+      "occasions": [
+        "birthday"
+      ],
+      "ages": [
+        21,
+        30,
+        40,
+        50,
+        60,
+        70,
+        80
+      ],
+      "themes": [
+        "any",
+        "champagne"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Our Little Pumpkin Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "pumpkin",
+        "fall",
+        "autumn"
+      ],
+      "seasons": [
+        "fall"
+      ]
+    },
+    {
+      "name": "A Little Cutie Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "clementine",
+        "citrus",
+        "orange",
+        "cutie"
+      ],
+      "seasons": [
+        "summer",
+        "spring"
+      ]
+    },
+    {
+      "name": "The Cherry on Top Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "cherry",
+        "cherries",
+        "cherry on top"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Some Bunny Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "bunny",
+        "bunnies",
+        "easter",
+        "rabbit"
+      ],
+      "seasons": [
+        "spring"
+      ]
+    },
+    {
+      "name": "Sweet Pea Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "sweet pea",
+        "garden",
+        "green",
+        "spring"
+      ],
+      "seasons": [
+        "spring"
+      ]
+    },
+    {
+      "name": "A Little Honey Is on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "bee",
+        "bees",
+        "honey",
+        "honeycomb"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Twinkle Twinkle Little Star",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "star",
+        "stars",
+        "moon",
+        "night sky",
+        "space"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Baby, It's Cold Outside",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "winter",
+        "snow",
+        "snowflake"
+      ],
+      "seasons": [
+        "winter"
+      ]
+    },
+    {
+      "name": "Little Wildflower on the Way",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "boho",
+        "wildflower",
+        "floral",
+        "flowers",
+        "daisy"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Ready to Pop",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "any",
+        "balloons",
+        "popcorn"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Oh Baby!",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Oh Buoy, It's a Boy",
+      "occasions": [
+        "baby shower"
+      ],
+      "themes": [
+        "nautical",
+        "sailor",
+        "boat",
+        "anchor"
+      ],
+      "seasons": [
+        "any"
+      ],
+      "requires": [
+        "boy"
+      ]
+    },
+    {
+      "name": "Spring Has Sprung",
+      "occasions": [
+        "any"
+      ],
+      "themes": [
+        "boho",
+        "spring",
+        "flowers",
+        "floral",
+        "garden"
+      ],
+      "seasons": [
+        "spring"
+      ]
+    },
+    {
+      "name": "Boho in Bloom",
+      "occasions": [
+        "any"
+      ],
+      "themes": [
+        "boho",
+        "flowers",
+        "floral",
+        "pampas",
+        "wildflower"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Fresh Blooms & Good Company",
+      "occasions": [
+        "any"
+      ],
+      "themes": [
+        "boho",
+        "flowers",
+        "garden",
+        "brunch"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Tee'd Off From Work",
+      "occasions": [
+        "retirement"
+      ],
+      "themes": [
+        "golf"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Officially Off the Clock",
+      "occasions": [
+        "retirement"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Every Day Is Saturday Now",
+      "occasions": [
+        "retirement"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Gone Fishin'",
+      "occasions": [
+        "retirement"
+      ],
+      "themes": [
+        "fishing",
+        "lake",
+        "boat"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "The Tassel Was Worth the Hassle",
+      "occasions": [
+        "graduation"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Caps Off to {Name}",
+      "occasions": [
+        "graduation"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Festival of Lights",
+      "occasions": [
+        "diwali"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Diyas & Delights",
+      "occasions": [
+        "diwali"
+      ],
+      "themes": [
+        "any",
+        "diya",
+        "sweets"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Cheers to {Age} Years Together",
+      "occasions": [
+        "anniversary"
+      ],
+      "themes": [
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Love Is Sweet",
+      "occasions": [
+        "anniversary",
+        "bridal shower"
+      ],
+      "themes": [
+        "any",
+        "dessert",
+        "cake"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Main Squeeze",
+      "occasions": [
+        "bridal shower"
+      ],
+      "themes": [
+        "citrus",
+        "lemon",
+        "lemonade"
+      ],
+      "seasons": [
+        "spring",
+        "summer"
+      ]
+    },
+    {
+      "name": "Love Is Brewing",
+      "occasions": [
+        "bridal shower"
+      ],
+      "themes": [
+        "coffee",
+        "tea",
+        "brunch"
+      ],
+      "seasons": [
+        "any"
+      ]
+    },
+    {
+      "name": "Something Blue",
+      "occasions": [
+        "bridal shower"
+      ],
+      "themes": [
+        "blue",
+        "any"
+      ],
+      "seasons": [
+        "any"
+      ]
+    }
+  ]
+}

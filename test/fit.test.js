@@ -53,21 +53,36 @@ test('setup piece: photos are checked, and a listing shot at someone else\'s par
   assert.ok(used.size > 0, 'the chosen listing is claimed for this board');
 });
 
-test('detail piece: text-only check; when nothing fits, search tries simpler words next', async () => {
-  answer = (body) => (body.messages[0].content.includes('emerald paper plates rainbow red') ? { index: -1 } : { index: 1 });
+const golf = { ...ctx, theme: 'golf' };
+
+test('themed detail piece: text-only check; when nothing fits, search tries theme + occasion next', async () => {
+  answer = (body) => (body.messages[0].content.includes('emerald golf paper plates rainbow red') ? { index: -1 } : { index: 1 });
   const misses = [];
-  const c = await findBoardProduct({ item_name: 'paper plates', shot: 'detail', search_query: 'emerald paper plates' }, new Set(), misses, ctx);
+  const c = await findBoardProduct({ item_name: 'golf paper plates', shot: 'detail', search_query: 'emerald golf paper plates' }, new Set(), misses, golf);
   assert.equal(typeof fitCalls[0].messages[0].content, 'string', 'detail checks are text only (cheaper)');
-  assert.equal(c.name, 'paper plates emerald', 'second search (no color words), fit picked listing 1');
+  assert.equal(c.name, 'retirement golf paper plates emerald', 'second search (theme + occasion + item), fit picked listing 1');
   assert.equal(misses.length, 0);
 });
 
 test('a piece where nothing fits anywhere is left off, and the reason is logged', async () => {
   answer = () => ({ index: -1 });
   const misses = [];
-  const c = await findBoardProduct({ item_name: 'plates', shot: 'detail', search_query: 'emerald plates' }, new Set(), misses, ctx);
+  const c = await findBoardProduct({ item_name: 'golf plates', shot: 'detail', search_query: 'emerald golf plates' }, new Set(), misses, golf);
   assert.equal(c, null);
-  assert.equal(misses[0].rejected_by_fit, 3, 'two searches + kit search, all rejected');
+  assert.equal(misses[0].rejected_by_fit, 4, 'three searches + kit search, all rejected');
+});
+
+test('plain basics skip the check; the big photo, themed, licensed and personalized pieces get it', async () => {
+  const { needsFitCheck } = require('../server.js')._board;
+  const { c } = await chooseFrom([cand('White Plates A'), cand('White Plates B')], { item_name: 'white paper plates', shot: 'detail', search_query: 'white paper plates' }, new Set(), golf);
+  assert.equal(c.name, 'White Plates A');
+  assert.equal(fitCalls.length, 0, 'no check, no wait');
+  assert.equal(needsFitCheck({ shot: 'setup' }, golf), true);
+  assert.equal(needsFitCheck({ search_query: 'golf ball cake topper' }, golf), true);
+  assert.equal(needsFitCheck({ search_query: 'cherry cupcake stand' }, { theme: 'cherries' }), true, 'cherries ~ cherry');
+  assert.equal(needsFitCheck({ search_query: 'cake topper', personalized: true }, golf), true);
+  assert.equal(needsFitCheck({ search_query: 'red napkins', licensed: true }, golf), true);
+  assert.equal(needsFitCheck({ search_query: 'gold cups' }, golf), false);
 });
 
 test('if the check fails, the board still fills (search order)', async () => {
