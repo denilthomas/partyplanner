@@ -6,6 +6,8 @@ const themeStore = require('./mcp-servers/theme-store');
 const { searchProducts, searchKits, findListing, isSearchLink } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
+const { createCatalog } = require('./lib/catalog');
+const { runSeed, SEED } = require('./lib/seed');
 const { buildCheckoutPlan, createUCPCheckout, completeUCPCheckout } = require('./mcp-servers/ucp-checkout');
 
 const app = express();
@@ -42,6 +44,7 @@ app.get('/api/health', (req, res) => {
       geminiVision: geminiModelsFor('vision'),
       geminiImage: geminiModelsFor('image'),
     },
+    catalog: { store: catalog.kind, review: !!process.env.ADMIN_TOKEN },
   });
 });
 
@@ -541,6 +544,7 @@ const BOARD_TOOL = {
             item_name: { type: 'string', description: 'Plain name, e.g. "balloon garland arch kit"' },
             bucket: { type: 'string', enum: ['tabletop', 'wall_backdrop', 'accent_decor', 'activity_favors'] },
             shot: { type: 'string', enum: ['setup', 'detail'] },
+            zone: { type: 'string', enum: ['statement', 'dessert', 'tabletop', 'accent', 'honoree', 'favors'], description: 'Where it goes at the party' },
             search_query: { type: 'string' },
             quantity: { type: 'integer', minimum: 1 },
             licensed: { type: 'boolean', description: 'true when this piece carries the licensed character/franchise the user asked for' },
@@ -748,6 +752,70 @@ function cleanMotif(m) {
   return out === 'none' ? '' : out;
 }
 
+// ---------- catalog first ----------
+// A piece is filled from the reviewed catalog when it can be (milliseconds,
+// vetted); only a miss goes to live search, and what that finds is saved
+// for review so the next person gets it from the catalog.
+const ZONE_OF_BUCKET = { wall_backdrop: 'statement', tabletop: 'tabletop', accent_decor: 'accent', activity_favors: 'favors' };
+const zoneOf = (piece) => piece.zone || (piece.shot === 'setup' ? 'statement' : ZONE_OF_BUCKET[piece.bucket] || 'accent');
+
+// Palette hex → the plain color words products are tagged with.
+const NAMED = { red: [200, 40, 40], pink: [240, 160, 180], orange: [240, 140, 40], yellow: [245, 215, 70], gold: [212, 175, 55], green: [60, 150, 70], 'sage green': [160, 180, 150], teal: [0, 128, 128], blue: [50, 100, 200], navy: [20, 30, 80], purple: [130, 70, 170], lavender: [200, 180, 230], white: [250, 250, 250], cream: [245, 235, 215], beige: [215, 195, 165], brown: [120, 80, 50], black: [20, 20, 20], gray: [150, 150, 150], silver: [192, 192, 192] };
+function colorWord(hex) {
+  const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return null;
+  const rgb = m.slice(1).map((h) => parseInt(h, 16));
+  let best = null, dist = Infinity;
+  for (const [name, c] of Object.entries(NAMED)) {
+    const d = c.reduce((n, v, k) => n + (v - rgb.at(k)) ** 2, 0);
+    if (d < dist) { dist = d; best = name; }
+  }
+  return best;
+}
+
+const STYLE_OF_ROLE = { classic: ['classic', 'playful'], twist: ['rustic', 'boho', 'elegant'], minimal: ['minimal', 'modern', 'elegant'], all_in: ['playful', 'classic'], bold: ['playful', 'modern'], play: ['playful'] };
+
+async function catalogPick(piece, ctx = {}, usedKeys = new Set()) {
+  try {
+    await ready();
+    const themes = [ctx.theme, cleanMotif(ctx.licensed)].filter(Boolean);
+    if (!themes.length) return null; // without a theme the catalog can't tell what fits
+    const found = await catalog.find({
+      zone: zoneOf(piece), themes, occasion: ctx.occasion, item: piece.item_name,
+      colors: (ctx.palette || []).map(colorWord).filter(Boolean), styles: STYLE_OF_ROLE[ctx.role] || [],
+      licensed: !!piece.licensed, exclude: usedKeys, limit: 8,
+    });
+    // pieces look up in parallel: check and claim with no await between
+    const p = found.find((x) => !usedKeys.has(x.key));
+    if (!p) return null;
+    usedKeys.add(p.key);
+    return { name: p.title, price: p.price, retailer: p.store, url: p.link, image: p.image, fromCatalog: true, key: p.key };
+  } catch (err) {
+    console.error('[catalog] lookup failed:', err.message);
+    return null;
+  }
+}
+
+// A live-search find is kept for review: pending, tagged from what we know.
+function saveGap(piece, c, ctx = {}) {
+  if (!c || c.fromCatalog) return;
+  ready().then(() => catalog.upsert([{
+    store: c.retailer, title: c.name, price: c.price, link: c.url, image: c.image,
+    item_type: piece.item_name, zones: [zoneOf(piece)], themes: [ctx.theme].filter(Boolean),
+    occasions: ctx.occasion ? [ctx.occasion] : ['any'], personalized: !!piece.personalized, licensed: !!piece.licensed,
+    status: 'pending', source: 'gap', tagged: false,
+  }])).catch((err) => console.error('[catalog] could not save gap find:', err.message));
+}
+
+// Catalog first, then live search.
+async function findForPiece(piece, used, misses, ctx, usedKeys) {
+  const hit = await catalogPick(piece, ctx, usedKeys);
+  if (hit) { claim(hit, used); return hit; }
+  const c = await findBoardProduct(piece, used, misses, ctx);
+  saveGap(piece, c, ctx);
+  return c;
+}
+
 // What the fit check needs to know about the party and the look.
 function fitContext(plan = {}, look = {}) {
   return {
@@ -819,6 +887,7 @@ app.post('/api/moodboard', async (req, res) => {
   let ended = false;
   const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
   const used = new Set();
+  const usedKeys = new Set();
   const misses = [];
   let subtotal = 0;
   let tFirst = seedPicks.length ? 0 : null;
@@ -849,12 +918,12 @@ app.post('/api/moodboard', async (req, res) => {
     const index = seedPicks.length + count++;
     out({ type: 'piece', ...pieceSummary(piece, index) });
     let c = null;
-    try { c = await findBoardProduct(piece, used, misses, fitContext(plan, theme)); } catch (err) { console.error('[board] search failed:', err.message); }
+    try { c = await findForPiece(piece, used, misses, fitContext(plan, theme), usedKeys); } catch (err) { console.error('[board] search failed:', err.message); }
     const pick = pickFor(piece, c);
     subtotal += pick.line_total;
     if (pick.product && tFirst == null) tFirst = Date.now() - t0;
     out({ type: 'pick', index, pick });
-    if (!c) return;
+    if (!c || c.fromCatalog) return;
     try {
       const found = await findListing(c.name, c.retailer);
       const ev = { type: 'image', index };
@@ -964,7 +1033,7 @@ const DIRECTIONS_SYSTEM = [
   '- 1 accent: garland, sign, florals, candles, bows.',
   '- 1 guest of honor or favors: e.g. "mom to be" sash, birthday crown, high chair banner, favor boxes, guest book.',
   '- 1 more from any zone that best shows your look.',
-  '- shot "detail" for all but the statement piece.',
+  '- shot "detail" for all but the statement piece. Set zone on every piece (statement, dessert, tabletop, accent, honoree, favors).',
   '',
   'SEARCH QUERIES',
   '- search_query: 3-6 plain shopping words stores match: the theme word + the item, plus the occasion or ONE plain color if it helps ("cherry cupcake stand", "red gingham napkins", "cherry baby shower banner"). Never niche colors (burgundy, dusty rose, sage, champagne): say red, pink, green, gold.',
@@ -1058,10 +1127,11 @@ app.post('/api/directions', async (req, res) => {
   let ended = false;
   const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
   const timings = { model: looksModel, roles: roles.map((r) => r.key), bank: bank.length, first_look_ms: null, first_product_ms: null, total_ms: null,
-    found: [0, 0, 0], of: [0, 0, 0], shown: [false, false, false],
+    found: [0, 0, 0], of: [0, 0, 0], catalog: [0, 0, 0], shown: [false, false, false],
     look_ms: [null, null, null], written_ms: [null, null, null], done_ms: [null, null, null], name_source: [null, null, null] };
   const misses = [];
   const used = new Set(); // no listing appears in two looks
+  const usedKeys = new Set(); // catalog items already shown
   let plan = { ...knownPlan };
   let planSent = false;
 
@@ -1088,14 +1158,15 @@ app.post('/api/directions', async (req, res) => {
     timings.of[i]++;
     out({ type: 'piece', dir: i, ...pieceSummary(piece, index) });
     let c = null;
-    try { c = await findBoardProduct(piece, used, misses, L.ctx); } catch (err) { console.error('[directions] search failed:', err.message); }
+    try { c = await findForPiece(piece, used, misses, L.ctx, usedKeys); } catch (err) { console.error('[directions] search failed:', err.message); }
     const pick = pickFor(piece, c);
     out({ type: 'pick', dir: i, index, pick });
     if (!c) return;
     L.found++;
     timings.found[i]++;
+    if (c.fromCatalog) timings.catalog[i]++;
     if (timings.first_product_ms == null) timings.first_product_ms = Date.now() - t0;
-    if (piece.shot !== 'setup') return; // sharp photo for the big tile only
+    if (piece.shot !== 'setup' || c.fromCatalog) return; // sharp photo for the big tile only; catalog photos are already checked
     try {
       const found = await findListing(c.name, c.retailer);
       const ev = { type: 'image', dir: i, index };
@@ -1123,7 +1194,7 @@ app.post('/api/directions', async (req, res) => {
       names.add(name.toLowerCase());
       timings.name_source[i] = bank.includes(name) ? 'bank' : 'new';
       const head = { name, description: String(d.description || '').slice(0, 300), palette: (d.palette || []).slice(0, 4), signature_motif: d.signature_motif || 'none' };
-      L.ctx = fitContext(plan, head);
+      L.ctx = { ...fitContext(plan, head), role: roles[i].key };
       if (!L.ctx.occasion) L.ctx.occasion = d.occasion || null;
       if (timings.first_look_ms == null) timings.first_look_ms = Date.now() - t0;
       timings.shown[i] = true;
@@ -1195,11 +1266,66 @@ app.post('/api/directions', async (req, res) => {
   res.end();
 });
 
+// ══════════════════════════════════════
+//  CATALOG ADMIN — stocking and review (ADMIN_TOKEN)
+// ══════════════════════════════════════
+const catalog = createCatalog();
+let catalogReady = null;
+const ready = () => (catalogReady = catalogReady || catalog.init().catch((err) => { catalogReady = null; throw err; }));
+const seedJob = { running: false };
+
+function admin(req, res, next) {
+  const want = process.env.ADMIN_TOKEN;
+  if (!want) return res.status(503).json({ error: 'Set ADMIN_TOKEN on the server to use the review page' });
+  if (req.get('x-admin-token') !== want) return res.status(401).json({ error: 'Wrong admin code' });
+  ready().then(() => next(), (err) => res.status(500).json({ error: `Catalog unavailable: ${err.message}` }));
+}
+
+app.get('/review', (req, res) => res.sendFile(path.join(__dirname, 'public', 'review.html')));
+
+app.get('/api/admin/stats', admin, async (req, res) => {
+  res.json({ store: catalog.kind, ...(await catalog.stats()), seed: seedJob, themes_planned: SEED.themes.map((t) => t.theme) });
+});
+
+app.post('/api/admin/seed', admin, (req, res) => {
+  if (seedJob.running) return res.status(409).json({ error: 'A seed run is already going', seed: seedJob });
+  const themes = Array.isArray(req.body?.themes) ? req.body.themes : null;
+  Object.assign(seedJob, { running: true, stop: false, started: new Date().toISOString(), finished: null, error: null, themes: themes || 'all' });
+  runSeed({ catalog, searchProducts, callTool: callAgentTool, model: process.env.TAG_MODEL || 'claude-haiku-4-5', themes, job: seedJob })
+    .catch((err) => { seedJob.error = err.message; console.error('[seed] failed:', err.message); })
+    .finally(() => { seedJob.running = false; seedJob.finished = new Date().toISOString(); });
+  res.json({ ok: true, seed: seedJob });
+});
+
+app.post('/api/admin/seed/stop', admin, (req, res) => { seedJob.stop = true; res.json({ ok: true }); });
+
+app.get('/api/admin/products', admin, async (req, res) => {
+  const { status = 'pending', theme, offset = 0, limit = 60 } = req.query;
+  res.json({ products: await catalog.list({ status: status === 'all' ? null : status, theme: theme || null, offset: +offset || 0, limit: Math.min(+limit || 60, 200) }) });
+});
+
+const EDITABLE = ['status', 'item_type', 'zones', 'themes', 'colors', 'occasions', 'styles', 'statement', 'personalized', 'licensed', 'shows_text'];
+app.post('/api/admin/products/:id', admin, async (req, res) => {
+  const changes = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => EDITABLE.includes(k)));
+  const p = await catalog.update(req.params.id, changes);
+  if (!p) return res.status(404).json({ error: 'No such product' });
+  res.json({ product: p });
+});
+
+app.post('/api/admin/products', admin, async (req, res) => { // bulk: { ids, status }
+  const { ids = [], status } = req.body || {};
+  if (!['approved', 'cut', 'pending'].includes(status)) return res.status(400).json({ error: 'status must be approved, cut or pending' });
+  for (const id of ids.slice(0, 500)) await catalog.update(id, { status });
+  res.json({ ok: true, updated: Math.min(ids.length, 500) });
+});
+
 if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Utsav running at http://localhost:${PORT}`);
   });
 }
 
-app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool };
+app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool, catalogPick, colorWord };
+app._catalog = catalog;
+app._seedJob = seedJob;
 module.exports = app;

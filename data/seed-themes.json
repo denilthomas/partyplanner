@@ -1,0 +1,35 @@
+{
+  "_about": "The first themes stocked in the catalog. word = what goes in searches; occasions = which parties its items fit. Edit freely; re-running the seed only adds new items.",
+  "themes": [
+    { "theme": "superheroes", "word": "superhero", "occasions": ["birthday"] },
+    { "theme": "dinosaurs", "word": "dinosaur", "occasions": ["birthday"] },
+    { "theme": "bluey", "word": "Bluey", "occasions": ["birthday"], "licensed": true },
+    { "theme": "paw patrol", "word": "Paw Patrol", "occasions": ["birthday"], "licensed": true },
+    { "theme": "princess", "word": "princess", "occasions": ["birthday"] },
+    { "theme": "unicorns", "word": "unicorn", "occasions": ["birthday"] },
+    { "theme": "space", "word": "outer space", "occasions": ["birthday"] },
+    { "theme": "trucks", "word": "construction truck", "occasions": ["birthday"] },
+    { "theme": "spring first birthday", "word": "floral one", "occasions": ["first birthday"] },
+    { "theme": "summer first birthday", "word": "sunshine one", "occasions": ["first birthday"] },
+    { "theme": "fall first birthday", "word": "pumpkin one", "occasions": ["first birthday"] },
+    { "theme": "winter first birthday", "word": "winter onederland", "occasions": ["first birthday"] },
+    { "theme": "cherry", "word": "cherry", "occasions": ["baby shower", "birthday"] },
+    { "theme": "pumpkin", "word": "little pumpkin", "occasions": ["baby shower"] },
+    { "theme": "bunny", "word": "bunny", "occasions": ["baby shower", "first birthday"] },
+    { "theme": "boho", "word": "boho", "occasions": ["baby shower", "any"] },
+    { "theme": "little cutie", "word": "little cutie clementine", "occasions": ["baby shower"] },
+    { "theme": "golf", "word": "golf", "occasions": ["retirement", "birthday"] },
+    { "theme": "milestone birthday", "word": "black and gold", "occasions": ["birthday"] },
+    { "theme": "diwali", "word": "Diwali", "occasions": ["diwali"] },
+    { "theme": "boho spring", "word": "boho floral", "occasions": ["any"] },
+    { "theme": "graduation", "word": "graduation", "occasions": ["graduation"] }
+  ],
+  "queries": {
+    "statement": ["{w} balloon garland kit", "{w} party backdrop", "{w} {o} banner"],
+    "dessert": ["{w} cupcake toppers", "{w} cake topper", "{w} cupcake stand"],
+    "tabletop": ["{w} paper plates", "{w} napkins", "{w} table cover"],
+    "accent": ["{w} party decorations", "{w} centerpiece"],
+    "honoree": ["{w} {o} sash"],
+    "favors": ["{w} party favor bags"]
+  }
+}

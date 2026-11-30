@@ -1,0 +1,177 @@
+// Catalog-first: reviewed products fill looks in milliseconds; live search
+// only fills gaps, and what it finds waits for review. Stocking and review
+// run from the admin page.
+process.env.ANTHROPIC_API_KEY = 'sk-test';
+process.env.SERPER_API_KEY = 'serper-test';
+process.env.FIT_CHECK = 'off';
+process.env.ADMIN_TOKEN = 'secret-code';
+delete process.env.DATABASE_URL;
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { memoryCatalog, pgCatalog, norm } = require('../lib/catalog');
+
+const realFetch = global.fetch;
+const serperCalls = [];
+const tagCalls = [];
+let server, base, app;
+
+const piece = (item, zone, extra = {}) => ({ item_name: item, bucket: 'tabletop', shot: zone === 'statement' ? 'setup' : 'detail', zone, search_query: `cherry ${item}`, ...extra });
+const LOOK = (name, pieces) => ({ name, description: 'Red gingham and cherries.', palette: ['#c62828', '#ffffff'], signature_motif: 'cherries', pieces });
+const LOOKS = [
+  LOOK('The Cherry on Top Is on the Way', [piece('balloon garland kit', 'statement'), piece('cupcake stand', 'dessert'), piece('paper plates', 'tabletop'), piece('napkins', 'tabletop')]),
+  LOOK('Cherry Picked', [piece('backdrop', 'statement'), piece('cake topper', 'dessert'), piece('cups', 'tabletop'), piece('favor bags', 'favors')]),
+  LOOK('Sweet Little Cherry', [piece('satin bows', 'statement'), piece('dessert plates', 'dessert'), piece('table cover', 'tabletop'), piece('centerpiece', 'accent')]),
+];
+
+before(async () => {
+  global.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://api.anthropic.com')) {
+      const body = JSON.parse(init.body);
+      const tool = body.tools[0].name;
+      if (tool === 'tag_listings') {
+        tagCalls.push(body);
+        const text = JSON.stringify(body.messages[0].content);
+        const n = (text.match(/\n?\d+\. /g) || []).length;
+        const listings = Array.from({ length: n }, (_, i) => ({ i, item_type: 'cupcake toppers', zones: ['dessert'], themes: ['cherries'], colors: ['red'], occasions: ['baby shower', 'birthday'], styles: ['classic'], keep: i !== 1 }));
+        return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 't', name: tool, input: { listings } }] }), { status: 200 });
+      }
+      const i = Number((body.messages[0].content.match(/look (\d) of 3/) || [])[1]) - 1;
+      const input = i === 0 ? { plan: { eventType: 'Baby shower', themePreference: 'cherry on top' }, look: LOOKS[0] } : { look: LOOKS[i] };
+      return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 't', name: tool, input }] }), { status: 200 });
+    }
+    if (u.startsWith('https://google.serper.dev')) {
+      const q = JSON.parse(init.body).q;
+      serperCalls.push(q);
+      if (u.includes('/images')) return new Response(JSON.stringify({ images: [] }), { status: 200 });
+      return new Response(JSON.stringify({ shopping: [
+        { title: `${q} A`, price: '$9.00', source: 'Etsy', link: `https://www.etsy.com/listing/${encodeURIComponent(q)}-a`, imageUrl: 'https://img/a.jpg' },
+        { title: `${q} B`, price: '$11.00', source: 'Amazon', link: `https://www.amazon.com/dp/${encodeURIComponent(q)}-b`, imageUrl: 'https://img/b.jpg' },
+      ] }), { status: 200 });
+    }
+    return realFetch(url, init);
+  };
+  app = require('../server.js');
+  server = app.listen(0);
+  base = `http://localhost:${server.address().port}`;
+});
+after(() => { server.close(); global.fetch = realFetch; });
+
+const call = async (method, path, body, token = 'secret-code') => {
+  const r = await realFetch(`${base}${path}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { 'x-admin-token': token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const type = r.headers.get('content-type') || '';
+  if (type.includes('ndjson')) return { status: r.status, lines: (await r.text()).trim().split('\n').map((l) => JSON.parse(l)) };
+  return { status: r.status, json: type.includes('json') ? await r.json() : null, text: type.includes('html') ? await r.text() : null };
+};
+
+// ---------- the store ----------
+async function storeContract(c) {
+  await c.init();
+  await c.clear();
+  await c.upsert([
+    { store: 'Etsy', title: 'Cherry cupcake stand', price: 24, link: 'https://etsy.com/listing/1', image: 'i', item_type: 'cupcake stand', zones: ['dessert'], themes: ['Cherries'], colors: ['red'], occasions: ['baby shower'], seed_theme: 'cherry', tagged: true },
+    { store: 'Amazon', title: 'Happy 5th Birthday cherry topper', price: 8, link: 'https://amazon.com/dp/2', image: 'i', item_type: 'cake topper', zones: ['dessert'], themes: ['cherry'], occasions: ['birthday'], shows_text: 'Happy 5th Birthday', seed_theme: 'cherry' },
+    { store: 'Target', title: 'Paw Patrol plates', price: 5, link: 'https://target.com/p/3', image: 'i', zones: ['tabletop'], themes: ['paw patrol'], licensed: true, seed_theme: 'paw patrol' },
+  ]);
+  assert.equal((await c.find({ zone: 'dessert', themes: ['cherry'] })).length, 0, 'nothing shows until a person keeps it');
+  for (const p of await c.list({ status: 'pending' })) await c.update(p.id, { status: 'approved' });
+  const shower = await c.find({ zone: 'dessert', themes: ['cherries'], occasion: 'baby shower', item: 'cupcake stand' });
+  assert.deepEqual(shower.map((p) => p.title), ['Cherry cupcake stand'], 'a "Happy 5th Birthday" item never reaches a baby shower');
+  assert.equal((await c.find({ zone: 'tabletop', themes: ['cherry'] })).length, 0, 'a character only for a party that asked for it');
+  assert.equal((await c.find({ zone: 'tabletop', themes: ['paw patrol'] })).length, 1);
+  const [stand] = shower;
+  assert.equal((await c.find({ zone: 'dessert', themes: ['cherry'], occasion: 'baby shower', exclude: new Set([stand.key]) })).length, 0, 'no item twice');
+  // a re-import refreshes the price, never the tags or the decision
+  await c.update(stand.id, { status: 'cut', colors: ['red', 'white'] });
+  const { added } = await c.upsert([{ store: 'Etsy', title: 'Cherry cupcake stand', price: 26, link: 'https://etsy.com/listing/1?ref=new', image: 'i2', themes: ['other'] }]);
+  assert.equal(added, 0);
+  const [again] = (await c.list({ status: 'cut' }));
+  assert.deepEqual([again.price, again.status, again.colors, again.themes], [26, 'cut', ['red', 'white'], ['cherry']]);
+  const stats = await c.stats();
+  assert.deepEqual([stats.approved, stats.cut, stats.themes.cherry.approved], [2, 1, 1]);
+}
+
+test('catalog: only kept items show; occasion, characters and repeats are respected; re-imports keep decisions', async () => {
+  await storeContract(memoryCatalog());
+});
+
+test('catalog on Postgres behaves the same', { skip: !process.env.TEST_DATABASE_URL && 'set TEST_DATABASE_URL to run' }, async () => {
+  const c = pgCatalog(process.env.TEST_DATABASE_URL);
+  try { await storeContract(c); } finally { await c.end(); }
+});
+
+test('theme words: plurals and case are one word', () => {
+  assert.equal(norm('Cherries'), 'cherry');
+  assert.equal(norm('Superheroes'), 'superhero');
+  assert.equal(norm('Paw Patrol'), 'paw patrol');
+  assert.equal(norm('dress'), 'dress');
+});
+
+// ---------- admin ----------
+test('the review page and its API need the admin code', async () => {
+  const page = await call('GET', '/review', null, null);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Review the catalog/);
+  assert.equal((await call('GET', '/api/admin/stats', null, null)).status, 401);
+  assert.equal((await call('GET', '/api/admin/stats', null, 'wrong')).status, 401);
+  const ok = await call('GET', '/api/admin/stats');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.store, 'memory');
+  assert.ok(ok.json.themes_planned.includes('cherry'));
+});
+
+test('stocking a theme: searches each party zone, tags with Claude, drops non-party items, waits for review', async () => {
+  serperCalls.length = 0;
+  const started = await call('POST', '/api/admin/seed', { themes: ['cherry'] });
+  assert.equal(started.status, 200);
+  for (let i = 0; i < 50 && app._seedJob.running; i++) await new Promise((r) => setTimeout(r, 50));
+  const job = app._seedJob;
+  assert.equal(job.running, false);
+  assert.equal(job.error, null);
+  assert.ok(serperCalls.includes('cherry cupcake stand') && serperCalls.includes('cherry mom to be sash') && serperCalls.includes('cherry balloon garland kit'), serperCalls.join(' | '));
+  assert.equal(job.done, job.total);
+  assert.ok(tagCalls.length >= 1 && tagCalls[0].model === 'claude-haiku-4-5');
+  assert.ok(job.dropped > 0, 'Claude said "not party supplies": left out');
+  const { json } = await call('GET', '/api/admin/products?status=pending&theme=cherry');
+  assert.equal(json.products.length, job.added);
+  assert.ok(json.products.every((p) => p.tagged && p.themes.includes('cherry') && p.status === 'pending'));
+});
+
+test('review: keep one, cut one, fix tags, keep the rest in bulk', async () => {
+  const { json } = await call('GET', '/api/admin/products?status=pending&theme=cherry');
+  const [a, b, ...rest] = json.products;
+  assert.equal((await call('POST', `/api/admin/products/${a.id}`, { status: 'approved', zones: ['statement'], key: 'hacked' })).json.product.zones[0], 'statement');
+  assert.equal((await call('POST', `/api/admin/products/${b.id}`, { status: 'cut' })).json.product.status, 'cut');
+  assert.equal((await call('POST', '/api/admin/products', { ids: rest.map((p) => p.id), status: 'approved' })).json.updated, rest.length);
+  assert.equal((await call('POST', '/api/admin/products', { ids: [a.id], status: 'deleted' })).status, 400);
+  const stats = (await call('GET', '/api/admin/stats')).json;
+  assert.equal(stats.themes.cherry.cut, 1);
+  assert.equal(stats.themes.cherry.approved, rest.length + 1);
+});
+
+// ---------- looks ----------
+test('looks come from the catalog first; only gaps search, and their finds wait for review', async () => {
+  serperCalls.length = 0;
+  const { status, lines } = await call('POST', '/api/directions', { text: 'Baby shower with cherry on top theme' }, null);
+  assert.equal(status, 200);
+  const done = lines.at(-1);
+  assert.equal(done.type, 'done');
+  const fromCatalog = done.timings.catalog.reduce((a, b) => a + b, 0);
+  assert.ok(fromCatalog >= 3, `kept cherry items fill pieces without a search (got ${fromCatalog})`);
+  const picks = lines.filter((l) => l.type === 'pick' && l.pick.product);
+  const titles = picks.map((p) => p.pick.product.title);
+  assert.equal(new Set(titles).size, titles.length, 'no item twice across the looks');
+  assert.ok(!titles.some((t) => /cut/.test(t)));
+  assert.ok(serperCalls.length < 12 * 3, 'far fewer searches than one per piece');
+  // live finds were saved for review, not shown to the next person yet
+  await new Promise((r) => setTimeout(r, 50));
+  const gaps = (await call('GET', '/api/admin/products?status=pending')).json.products.filter((p) => p.source === 'gap');
+  assert.ok(gaps.length > 0, 'gap finds are kept for review');
+  assert.ok(gaps.every((p) => p.themes.includes('cherry')));
+});
+
+test('no theme word, no catalog guess: the catalog is skipped', async () => {
+  const { catalogPick } = app._board;
+  assert.equal(await catalogPick({ item_name: 'plates', zone: 'tabletop' }, {}), null);
+});

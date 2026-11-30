@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@omnixhq/ucp-client": "^3.0.0",
-    "express": "^4.21.0"
+    "express": "^4.21.0",
+    "pg": "^8.23.1"
   },
   "keywords": [
     "party",

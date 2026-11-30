@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Utsav · Review catalog</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg: #f8f6f1; --card: #fff; --ink: #1d1b18; --quiet: #6b665d; --line: #e6e1d6; --keep: #2e7d4f; --cut: #b23b3b; --accent: #b4532a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { background: var(--bg); border-bottom: 1px solid var(--line); padding: 12px 14px 10px; }
+  h1 { font: 600 20px/1.2 Georgia, serif; margin: 0 0 4px; }
+  .sub { color: var(--quiet); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  select, input, button { font: inherit; }
+  select, input[type=text], input[type=password] { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+  .tabs button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; }
+  .tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .btn { border: 0; border-radius: 10px; padding: 9px 14px; font-weight: 600; background: var(--ink); color: #fff; }
+  .btn.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  .btn.keep { background: var(--keep); }
+  .btn.cut { background: #fff; color: var(--cut); border: 1px solid var(--cut); }
+  main { padding: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  @media (min-width: 700px) { .grid { grid-template-columns: repeat(4, 1fr); } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; transition: opacity .25s, transform .25s; }
+  .card.gone { opacity: 0; transform: scale(.96); }
+  .ph { aspect-ratio: 1 / 1; background: #eee; position: relative; }
+  .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .ph a { position: absolute; inset: 0; }
+  .warn { position: absolute; left: 6px; top: 6px; background: #fff3cd; color: #7a5b00; font-size: 11px; padding: 3px 6px; border-radius: 6px; max-width: calc(100% - 12px); }
+  .body { padding: 8px 9px 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .title { font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .meta { color: var(--quiet); font-size: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: #f1ede4; color: #4b463d; }
+  .chip.zone { background: #e9f0fb; color: #284c86; }
+  .acts { display: flex; gap: 6px; margin-top: auto; }
+  .acts .btn { flex: 1; padding: 8px 0; text-align: center; }
+  .edit { font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; text-align: left; }
+  .editor { display: none; flex-direction: column; gap: 4px; }
+  .editor.open { display: flex; }
+  .editor label { font-size: 11px; color: var(--quiet); }
+  .editor input { font-size: 13px; padding: 6px 8px; }
+  .empty { text-align: center; color: var(--quiet); padding: 40px 10px; }
+  .bar { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  #login { max-width: 360px; margin: 18vh auto 0; padding: 0 16px; }
+  .more { display: block; margin: 16px auto; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<section id="login" class="hidden">
+  <h1>Review the catalog</h1>
+  <p class="sub">Enter the admin code you set as ADMIN_TOKEN on Render.</p>
+  <div class="row"><input id="code" type="password" placeholder="Admin code" autocomplete="current-password" style="flex:1"><button class="btn" id="go">Open</button></div>
+  <p class="sub" id="login-error"></p>
+</section>
+
+<div id="app" class="hidden">
+  <header>
+    <h1>Review the catalog</h1>
+    <div class="sub" id="counts">Loading…</div>
+    <div class="row tabs" id="tabs">
+      <button data-status="pending" class="on">To review</button>
+      <button data-status="approved">Kept</button>
+      <button data-status="cut">Cut</button>
+    </div>
+    <div class="row">
+      <select id="theme" style="flex:1"><option value="">All themes</option></select>
+      <button class="btn keep" id="keep-all">Keep all</button>
+      <button class="btn ghost" id="seed">Stock</button>
+      <button class="btn ghost hidden" id="stop">Stop</button>
+    </div>
+    <div class="sub" id="seed-status" style="margin-top:6px"></div>
+    <div class="bar hidden" id="seed-bar"><i></i></div>
+  </header>
+  <main>
+    <div class="grid" id="grid"></div>
+    <div class="empty hidden" id="empty">Nothing here.</div>
+    <button class="btn ghost more hidden" id="more">Load more</button>
+  </main>
+</div>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s);
+  let token = '';
+  try { token = localStorage.getItem('utsav-admin') || ''; } catch {}
+  let status = 'pending';
+  let offset = 0;
+  let shown = [];
+  const PAGE = 40;
+
+  const api = async (path, opts = {}) => {
+    const res = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', 'x-admin-token': token, ...(opts.headers || {}) } });
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 503) { showLogin(body.error); throw new Error(body.error); }
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    return body;
+  };
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function showLogin(msg) {
+    $('#app').classList.add('hidden');
+    $('#login').classList.remove('hidden');
+    $('#login-error').textContent = msg || '';
+  }
+  $('#go').onclick = () => {
+    token = $('#code').value.trim();
+    try { localStorage.setItem('utsav-admin', token); } catch {}
+    start();
+  };
+  $('#code').onkeydown = (e) => { if (e.key === 'Enter') $('#go').click(); };
+
+  async function refreshStats() {
+    const s = await api('/api/admin/stats');
+    $('#counts').textContent = `${s.pending} to review · ${s.approved} kept · ${s.cut} cut` + (s.store === 'memory' ? ' · not saved (no database yet)' : '');
+    const sel = $('#theme');
+    const cur = sel.value;
+    const names = [...new Set([...s.themes_planned, ...Object.keys(s.themes)])];
+    sel.innerHTML = '<option value="">All themes</option>' + names.map((t) => {
+      const n = s.themes[t] ? s.themes[t][status] || 0 : 0;
+      return `<option value="${esc(t === '(gap)' ? '' : t)}">${esc(t)} (${n})</option>`;
+    }).join('');
+    sel.value = cur;
+    seedView(s.seed);
+    return s;
+  }
+
+  let poll = null;
+  function seedView(j) {
+    const running = j && j.running;
+    $('#seed').classList.toggle('hidden', !!running);
+    $('#stop').classList.toggle('hidden', !running);
+    $('#seed-bar').classList.toggle('hidden', !running);
+    if (running) {
+      const pct = j.total ? Math.round((j.done / j.total) * 100) : 0;
+      $('#seed-bar i').style.width = `${pct}%`;
+      $('#seed-status').textContent = `Stocking ${j.theme || '…'} · ${j.done || 0}/${j.total || '?'} searches · ${j.added || 0} new items`;
+      if (!poll) poll = setInterval(() => refreshStats().then((s) => { if (!s.seed.running) { clearInterval(poll); poll = null; load(true); } }).catch(() => {}), 4000);
+    } else {
+      $('#seed-status').textContent = j && j.finished ? `Last run: ${j.added || 0} new items${j.error ? ` · ${j.error}` : ''}` : 'Stock: searches the chosen theme (or all, ~350 searches) and tags what it finds.';
+    }
+  }
+  $('#seed').onclick = async () => {
+    const theme = $('#theme').value;
+    const what = theme ? `the "${theme}" theme` : 'all themes (about 350 searches)';
+    if (!confirm(`Stock ${what}? It runs in the background.`)) return;
+    const r = await api('/api/admin/seed', { method: 'POST', body: JSON.stringify(theme ? { themes: [theme] } : {}) });
+    seedView(r.seed);
+  };
+  $('#stop').onclick = () => api('/api/admin/seed/stop', { method: 'POST' });
+
+  function card(p) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.dataset.id = p.id;
+    const chips = [...(p.zones || []).map((z) => `<span class="chip zone">${esc(z)}</span>`), ...(p.themes || []).slice(0, 3).map((t) => `<span class="chip">${esc(t)}</span>`), ...(p.colors || []).slice(0, 2).map((c) => `<span class="chip">${esc(c)}</span>`)].join('');
+    const warn = p.shows_text ? `<span class="warn">Says: ${esc(p.shows_text)}</span>` : (p.tagged ? '' : '<span class="warn">Not tagged yet</span>');
+    el.innerHTML = `
+      <div class="ph"><img src="${esc(p.image)}" alt="" loading="lazy">${warn}<a href="${esc(p.link)}" target="_blank" rel="noopener" aria-label="Open listing"></a></div>
+      <div class="body">
+        <div class="title">${esc(p.title)}</div>
+        <div class="meta">${esc(p.store)} · $${Number(p.price).toFixed(2)}${p.item_type ? ` · ${esc(p.item_type)}` : ''}</div>
+        <div class="chips">${chips}</div>
+        <button class="edit" type="button">Edit tags</button>
+        <div class="editor">
+          <label>Zones (statement, dessert, tabletop, accent, honoree, favors)</label><input data-f="zones" value="${esc((p.zones || []).join(', '))}">
+          <label>Themes</label><input data-f="themes" value="${esc((p.themes || []).join(', '))}">
+          <label>Colors</label><input data-f="colors" value="${esc((p.colors || []).join(', '))}">
+          <label>Occasions</label><input data-f="occasions" value="${esc((p.occasions || []).join(', '))}">
+          <button class="btn ghost" data-save type="button">Save tags</button>
+        </div>
+        <div class="acts">
+          ${status !== 'approved' ? '<button class="btn keep" data-s="approved" type="button">Keep</button>' : ''}
+          ${status !== 'cut' ? '<button class="btn cut" data-s="cut" type="button">Cut</button>' : ''}
+          ${status !== 'pending' ? '<button class="btn ghost" data-s="pending" type="button">Undo</button>' : ''}
+        </div>
+      </div>`;
+    el.querySelector('.edit').onclick = () => el.querySelector('.editor').classList.toggle('open');
+    el.querySelector('[data-save]').onclick = async () => {
+      const changes = {};
+      el.querySelectorAll('.editor input').forEach((i) => { changes[i.dataset.f] = i.value.split(',').map((x) => x.trim()).filter(Boolean); });
+      const r = await api(`/api/admin/products/${p.id}`, { method: 'POST', body: JSON.stringify(changes) });
+      el.replaceWith(card(r.product));
+    };
+    el.querySelectorAll('[data-s]').forEach((b) => { b.onclick = () => decide(el, p.id, b.dataset.s); });
+    return el;
+  }
+
+  async function decide(el, id, to) {
+    el.classList.add('gone');
+    try {
+      await api(`/api/admin/products/${id}`, { method: 'POST', body: JSON.stringify({ status: to }) });
+      setTimeout(() => { el.remove(); shown = shown.filter((x) => x !== id); if (!document.querySelector('.card')) load(true); }, 250);
+      refreshStats().catch(() => {});
+    } catch (err) { el.classList.remove('gone'); alert(err.message); }
+  }
+
+  $('#keep-all').onclick = async () => {
+    if (!shown.length || !confirm(`Keep all ${shown.length} shown?`)) return;
+    await api('/api/admin/products', { method: 'POST', body: JSON.stringify({ ids: shown, status: 'approved' }) });
+    load(true);
+    refreshStats();
+  };
+
+  async function load(reset) {
+    if (reset) { offset = 0; shown = []; $('#grid').innerHTML = ''; }
+    const theme = $('#theme').value;
+    const { products } = await api(`/api/admin/products?status=${status}&offset=${offset}&limit=${PAGE}${theme ? `&theme=${encodeURIComponent(theme)}` : ''}`);
+    products.forEach((p) => { $('#grid').appendChild(card(p)); shown.push(p.id); });
+    offset += products.length;
+    $('#empty').classList.toggle('hidden', !!document.querySelector('.card'));
+    $('#more').classList.toggle('hidden', products.length < PAGE);
+    $('#keep-all').classList.toggle('hidden', status !== 'pending');
+  }
+  $('#more').onclick = () => load(false);
+  $('#theme').onchange = () => load(true);
+  $('#tabs').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    status = b.dataset.status;
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    load(true);
+    refreshStats().catch(() => {});
+  };
+
+  async function start() {
+    try {
+      await refreshStats();
+      $('#login').classList.add('hidden');
+      $('#app').classList.remove('hidden');
+      await load(true);
+    } catch {}
+  }
+  if (token) start(); else showLogin();
+})();
+</script>
+</body>
+</html>
