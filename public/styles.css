@@ -3420,3 +3420,5 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .because-label { width: 100%; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-light); }
 .because-chip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 0.85rem; color: var(--text); cursor: pointer; }
 .because-chip.fixed { background: var(--surface-2); cursor: default; }
+
+.looks-missing { text-align: center; color: var(--text-secondary, #6b6b6b); font-size: 0.9rem; margin: 4px 0 -4px; }

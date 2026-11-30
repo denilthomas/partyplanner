@@ -952,7 +952,7 @@
     const left = M.questionsFor(a);
     if (!left.length) return finishAsking();
     const key = left[0];
-    const q = M.QUESTIONS[key];
+    const q = M.questionFor(key, a);
     const step = askHistory.length + 1;
     $('#ask-occasion').textContent = a.occasion || 'Your party';
     // "Who's it for?" always leads to one more question (interests or the feel).
@@ -1030,7 +1030,7 @@
   });
 
   // "Because you said": what the looks are built from; tap one to change it.
-  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'feel', 'age'], into: ['into'], feel: ['feel'], where: ['where', 'size'] };
+  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'which', 'feel', 'age'], into: ['into', 'which'], feel: ['feel'], where: ['where', 'size'] };
   function renderBecause() {
     const el = $('#because');
     if (!el) return;
@@ -1176,10 +1176,16 @@
       if (look) return directionsList.appendChild(lookCard(look, { look: i }));
       directionsList.insertAdjacentHTML('beforeend', SKELETON_CARD); // still being written
     });
+    if (d.missing) {
+      const note = document.createElement('div');
+      note.className = 'looks-missing';
+      note.textContent = `${d.missing === 1 ? '1 look' : `${d.missing} looks`} didn't load.`;
+      directionsList.appendChild(note);
+    }
     const again = document.createElement('button');
     again.type = 'button';
     again.className = 'btn btn-secondary looks-again';
-    again.textContent = 'Show me 3 different looks';
+    again.textContent = d.missing ? 'Try again' : 'Show me 3 different looks';
     again.addEventListener('click', () => startDirections(d.text, { keepPlan: true }));
     directionsList.appendChild(again);
   }
@@ -1249,9 +1255,11 @@
         l.picks = l.picks.filter(Boolean).map((p) => (p.pending ? { ...p, pending: false, product: null } : p));
       });
       // A look with hardly any photos can't be judged; leave it out.
-      looks = looks.filter((l) => l && l.picks.filter((p) => p.product).length >= 2);
+      const kept = looks.filter((l) => l && l.picks.filter((p) => p.product).length >= 2);
+      const missing = looks.length < 3 ? 0 : looks.length - kept.length; // say so, never just disappear
+      looks = kept;
       if (!looks.length) return fail('No matching products found — try describing it differently.');
-      data.directions = { text: words, looks };
+      data.directions = { text: words, looks, missing };
       saveData(data);
       if (journey.state === 'directions') renderDirections();
     });

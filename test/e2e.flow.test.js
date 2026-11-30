@@ -326,3 +326,15 @@ test('each look is a 6-photo collage: shows as soon as written, fills in, never 
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('a look that does not load is called out, with Try again', async () => {
+  const L = h.FIXTURES.LOOKS;
+  const stream = h.looksStream({ eventType: 'Retirement' }, L).filter((l) => !(l.dir === 1 || l.id === 1));
+  const { page, errors } = await h.openApp(browser, server.url, { routes: { '/api/directions': () => ({ ndjson: stream }) } });
+  await h.startLooks(page);
+  assert.equal(await page.$$eval('#directions-list .look-card', (els) => els.length), 2);
+  assert.equal(await h.text(page, '.looks-missing'), "1 look didn't load.");
+  assert.equal(await h.text(page, '.looks-again'), 'Try again');
+  assert.deepEqual(errors, []);
+  await page.close();
+});

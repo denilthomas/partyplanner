@@ -226,3 +226,19 @@ test('parties: a party left at Home reopens at its furthest step', () => {
   assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'home', directions: look }).stage, 'directions');
   assert.equal(M.snapshotParty({ ...M.emptyParty(), stage: 'board', partyBucket: [{ product: {} }] }).stage, 'board', 'a real stage wins');
 });
+
+test('superheroes: asks which one; the hero becomes the theme', () => {
+  let a = M.startAnswers('Birthday');
+  a = M.answer(a, 'who', 'kid');
+  a = M.answer(a, 'into', 'Superheroes');
+  assert.equal(M.questionsFor(a)[0], 'which');
+  assert.equal(M.questionFor('which', a).title, 'Any superhero in particular?');
+  const spidey = M.answer(a, 'which', 'Spider-Man');
+  assert.match(M.describeAnswers(spidey), /Into: Superheroes, especially Spider-Man\./);
+  assert.equal(M.planFromAnswers(spidey).themePreference, 'Spider-Man');
+  assert.ok(M.answerChips(spidey).some((c) => c.key === 'into' && c.label === 'Spider-Man'));
+  const own = M.answer(a, 'which', 'own');
+  assert.match(M.describeAnswers(own), /no licensed characters/);
+  assert.equal(M.planFromAnswers(own).themePreference, 'Superheroes');
+  assert.ok(!M.questionsFor(M.answer(M.answer(M.startAnswers('Birthday'), 'who', 'kid'), 'into', 'Dinosaurs')).includes('which'), 'only for families of characters');
+});

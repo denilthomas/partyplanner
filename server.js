@@ -896,6 +896,7 @@ app.post('/api/moodboard', async (req, res) => {
 
 // Each look has a fixed job, so the three can't come out alike, and each is
 // written by its own Claude call, in parallel, so all three arrive at once.
+const LOOK_STAGGER_MS = Number(process.env.LOOK_STAGGER_MS) || 150;
 const LOOK_ROLES = [
   { key: 'classic', brief: 'CLASSIC: the theme the way most people picture it, in its signature colors. Amount: full, every zone filled. Style: classic and playful. Statement piece: a balloon garland or balloon arch kit.' },
   { key: 'twist', brief: 'COLOR TWIST: the same theme in a clearly different palette (its main color must differ from the classic look\'s). For 1st birthdays and grown-up parties take the palette from the season of the party date (or the coming weeks). Amount: balanced. Style: rustic and natural, works outdoors. Statement piece: a backdrop, a flower or table set, or for a shower a throne or accent chair. No balloons.' },
@@ -1016,7 +1017,7 @@ app.post('/api/directions', async (req, res) => {
   let send = null;
   let ended = false;
   const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
-  const timings = { first_look_ms: null, first_product_ms: null, total_ms: null, found: [0, 0, 0], of: [0, 0, 0] };
+  const timings = { first_look_ms: null, first_product_ms: null, total_ms: null, found: [0, 0, 0], of: [0, 0, 0], shown: [false, false, false] };
   const misses = [];
   const used = new Set(); // no listing appears in two looks
   let plan = { ...knownPlan };
@@ -1079,6 +1080,7 @@ app.post('/api/directions', async (req, res) => {
       L.ctx = fitContext(plan, head);
       if (!L.ctx.occasion) L.ctx.occasion = d.occasion || null;
       if (timings.first_look_ms == null) timings.first_look_ms = Date.now() - t0;
+      timings.shown[i] = true;
       out({ type: 'look', id: i, role: LOOK_ROLES[i].key, ...head });
     }
     const pieces = (d.pieces || []).slice(0, 8);
@@ -1105,8 +1107,8 @@ app.post('/api/directions', async (req, res) => {
 
   await Promise.all(LOOK_ROLES.map(async (role, i) => {
     const others = LOOK_ROLES.filter((_, k) => k !== i).map((r) => r.key).join(' and ');
-    try {
-      await streamAgentTool({
+    await new Promise((r) => setTimeout(r, i * LOOK_STAGGER_MS)); // a little apart, easier on rate limits
+    const write = () => streamAgentTool({
         system: DIRECTIONS_SYSTEM,
         tool: lookTool(i === 0),
         messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${today}.\n\nYour job, look ${i + 1} of 3 — ${role.brief}\nThe other two looks are ${others}; yours must not share their main color or statement piece.${i === 0 ? '' : '\nLeave the plan to the other looks.'}` }],
@@ -1114,8 +1116,14 @@ app.post('/api/directions', async (req, res) => {
         timeout: 30000, // the whole look is written well within this; tiles start long before
         onPartial: onPartial(i),
       });
+    try {
+      await write();
     } catch (err) {
       console.error(`[directions] look ${i} failed:`, err.message);
+      if (!looks[i].sent && !ended) { // nothing shown yet: one more try
+        await new Promise((r) => setTimeout(r, 800));
+        try { await write(); } catch (e2) { console.error(`[directions] look ${i} failed again:`, e2.message); }
+      }
     }
     await finishLook(i);
   }));

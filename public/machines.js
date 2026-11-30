@@ -211,6 +211,19 @@
     },
   };
 
+  // Some interests are a family; ask which one, so the looks can use the
+  // real character (official supplies) or stay character-free.
+  const WHICH = {
+    Superheroes: {
+      title: 'Any superhero in particular?',
+      options: ['Spider-Man', 'Batman', 'Superman', 'Wonder Woman', 'Captain America', 'Hulk', 'Iron Man', 'Black Panther']
+        .map((l) => ({ label: l, value: l }))
+        .concat([{ label: 'A mix of heroes', value: 'mix' }, { label: 'Our own hero, no characters', value: 'own' }]),
+      free: 'Someone else…',
+    },
+  };
+  const questionFor = (key, a = {}) => (key === 'which' ? WHICH[a.into] : QUESTIONS[key]);
+
   const isBirthday = (a) => /birthday/i.test(a.occasion || '');
   const answered = (a, k) => a[k] != null && a[k] !== '';
 
@@ -222,6 +235,7 @@
     // Turning 1 is about the parents' taste (and the season), not interests.
     const childish = bday && ['little', 'kid', 'teen'].includes(a.who) && a.age !== 1;
     if (childish && !answered(a, 'into')) q.push('into');
+    if (childish && WHICH[a.into] && !answered(a, 'which')) q.push('which');
     if (!childish && !answered(a, 'feel') && !(bday && !answered(a, 'who'))) q.push('feel');
     const named = bday || /retire|graduat|anniversar/i.test(a.occasion || '');
     if (named && !answered(a, 'name') && !answered(a, 'star')) q.push('star');
@@ -248,6 +262,12 @@
   const real = (v) => v != null && v !== '' && v !== 'skip' && v !== 'surprise';
 
   // A plain description for the planner, built only from what was said.
+  function whichWords(a) {
+    if (a.which === 'mix') return ' (a mix of heroes)';
+    if (a.which === 'own') return ' (our own hero look, no licensed characters)';
+    return real(a.which) ? `, especially ${a.which}` : '';
+  }
+
   function describeAnswers(a) {
     const parts = [];
     let head = a.occasion || 'A party';
@@ -255,7 +275,7 @@
     if (real(a.age)) head += `, turning ${a.age}`;
     else if (real(a.who)) head += ` (${WHO_WORDS[a.who]})`;
     parts.push(head);
-    if (real(a.into)) parts.push(`Into: ${a.into}`);
+    if (real(a.into)) parts.push(`Into: ${a.into}${whichWords(a)}`);
     if (real(a.feel)) parts.push(`Feel: ${a.feel}`);
     if (real(a.where)) parts.push({ indoor: 'At home, indoors', outdoor: 'Backyard / outdoors', venue: 'At a venue' }[a.where] || a.where);
     if (real(a.size)) parts.push(`About ${a.size} people`);
@@ -270,7 +290,7 @@
     if (real(a.age)) p.honoreeAge = parseInt(a.age, 10) || null;
     if (real(a.size)) p.guestCount = parseInt(a.size, 10) || null;
     if (a.where === 'indoor' || a.where === 'outdoor') p.setting = a.where;
-    if (real(a.into)) p.themePreference = a.into;
+    if (real(a.into)) p.themePreference = real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into;
     else if (real(a.feel)) p.themePreference = a.feel;
     return p;
   }
@@ -282,7 +302,7 @@
     if (real(a.age)) out.push({ key: 'star', label: `${real(a.name) ? a.name + ', ' : ''}turning ${a.age}` });
     else if (real(a.name)) out.push({ key: 'star', label: a.name });
     if (real(a.who) && !real(a.age)) out.push({ key: 'who', label: WHO_WORDS[a.who] });
-    if (real(a.into)) out.push({ key: 'into', label: a.into });
+    if (real(a.into)) out.push({ key: 'into', label: real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into });
     if (real(a.feel)) out.push({ key: 'feel', label: a.feel });
     if (real(a.where)) out.push({ key: 'where', label: { indoor: 'indoors', outdoor: 'outdoors', venue: 'at a venue' }[a.where] || a.where });
     if (real(a.size)) out.push({ key: 'where', label: `~${a.size} people` });
@@ -564,7 +584,7 @@
 
   return {
     createMachine,
-    QUESTIONS, questionsFor, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
+    QUESTIONS, WHICH, questionFor, questionsFor, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
     PARTY_FIELDS, emptyParty, partyHasContent, snapshotParty, upsertParty, partyTitle, partyStatus,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,
