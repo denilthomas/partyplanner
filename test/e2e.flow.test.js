@@ -14,7 +14,7 @@ test('home asks one thing: what are we celebrating (one line + occasion chips, n
   const { page, errors } = await h.openApp(browser, server.url);
   assert.equal(await h.text(page, '.home-heading'), 'What are we celebrating?');
   const chips = await page.$$eval('#home-occasions .pp-chip', (els) => els.map((e) => e.textContent));
-  assert.ok(chips.includes('Retirement') && chips.includes('1st birthday'), chips.join());
+  assert.ok(chips.includes('Retirement') && chips.includes('Birthday') && !chips.includes('1st birthday') && !chips.includes("Kid's birthday"), chips.join());
   assert.equal(await h.visible(page, '#landing-overlay #plan-cards'), false, 'no plan rows on home');
   assert.equal(await page.$('#design-theme-btn'), null, 'no Design button');
   // everything on home fits above the sheet peek
@@ -32,12 +32,12 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
   const { page, calls, errors } = await h.openApp(browser, server.url, {
     routes: { '/api/directions': () => ({ delay: 300, ndjson: h.looksStream({ eventType: 'Birthday' }) }) },
   });
-  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Kid's birthday").click());
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Birthday").click());
   assert.equal(await h.stage(page), 'asking');
   assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
   assert.equal(await h.text(page, '#ask-progress'), '1 of 4');
   const pick = (label) => page.evaluate((l) => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === l).click(), label);
-  await pick('A kid (5–12)');
+  await pick('Kid (5–12)');
   assert.equal(await h.text(page, '#ask-title'), 'What are they into right now?');
   await pick('Dinosaurs');
   assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
@@ -51,11 +51,11 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
 
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));
   assert.equal(calls.find((c) => c.path === '/api/directions').body.text,
-    "Kid's birthday for Leo, turning 6. Into: Dinosaurs. Backyard / outdoors. About 25 people.");
+    "Birthday for Leo, turning 6. Into: Dinosaurs. Backyard / outdoors. About 25 people.");
   const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('partyplanner')).partyPlan);
   assert.deepEqual([plan.eventType, plan.honoreeName, plan.honoreeAge, plan.guestCount, plan.setting, plan.themePreference], ['Birthday', 'Leo', 6, 25, 'outdoor', 'Dinosaurs']);
   const chips = await page.$$eval('#because .because-chip', (els) => els.map((e) => e.textContent));
-  assert.deepEqual(chips, ["Kid's birthday", 'Leo, turning 6 ✎', 'Dinosaurs ✎', 'outdoors ✎', '~25 people ✎']);
+  assert.deepEqual(chips, ['Birthday', 'Leo, turning 6 ✎', 'Dinosaurs ✎', 'outdoors ✎', '~25 people ✎']);
   assert.equal((await page.$$('.look-card')).length, 3);
   assert.deepEqual(errors, []);
   await page.close();
@@ -63,8 +63,11 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
 
 test('every question can be skipped, and Back goes to the previous question', async () => {
   const { page, calls } = await h.openApp(browser, server.url);
-  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === '1st birthday').click());
-  assert.equal(await h.text(page, '#ask-title'), 'What feel are you going for?', '1st birthday: the feel, not interests');
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Birthday').click());
+  assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
+  assert.equal(await page.$eval('#ask-body .pp-chip', (b) => b.textContent), 'Turning 1 🎂', '1st birthdays first');
+  await page.evaluate(() => document.querySelector('#ask-body .pp-chip').click());
+  assert.equal(await h.text(page, '#ask-title'), 'What feel are you going for?', 'turning 1: the feel, not interests');
   await page.evaluate(() => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === 'Soft & pastel').click());
   assert.equal(await h.text(page, '#ask-title'), "What's the little one's name?");
   await h.tap(page, '#ask-back');
@@ -72,15 +75,15 @@ test('every question can be skipped, and Back goes to the previous question', as
   assert.equal(await page.$eval('#ask-body .pp-chip.active', (b) => b.textContent), 'Soft & pastel', 'your answer is remembered');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions');
-  assert.equal(calls.find((c) => c.path === '/api/directions').body.text, '1st birthday, turning 1.');
+  assert.equal(calls.find((c) => c.path === '/api/directions').body.text, 'Birthday, turning 1.');
   await page.close();
 });
 
 test('a "Because you said" chip asks just that question again and refreshes the looks', async () => {
   const { page, calls } = await h.openApp(browser, server.url);
-  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Kid's birthday").click());
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Birthday").click());
   const pick = (label) => page.evaluate((l) => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === l).click(), label);
-  await pick('A kid (5–12)');
+  await pick('Kid (5–12)');
   await pick('Dinosaurs');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));
@@ -282,5 +285,44 @@ test('when guests are known, the board total matches the cart (same pack math)',
   await h.waitFor(page, () => document.body.dataset.stage === 'cart');
   assert.equal(await h.visible(page, '#field-picker'), false, 'guests already known: no question');
   assert.equal(await h.text(page, '#budget-label'), 'Subtotal: $50.00');
+  await page.close();
+});
+
+test('each look is a 6-photo collage: shows as soon as written, fills in, never blank, thin looks dropped', async () => {
+  const L = h.FIXTURES.LOOKS;
+  const six = { ...L[0], picks: [L[0].picks[1], L[0].picks[0], ...['cupcake stand', 'cake topper', 'napkins', 'sash', 'favor box'].map((n, k) => ({ ...L[0].picks[1], item_name: n, pack_size: undefined, product: { ...L[0].picks[1].product, title: `${n} ${k}` } }))] };
+  const thin = { ...L[2], picks: [L[2].picks[0]] }; // only 1 photo found
+  const stream = h.looksStream({ eventType: 'Retirement' }, [six, L[1], thin]);
+  // look 0 arrives first and fills in before the others are written
+  const cut = stream.findIndex((l) => l.type === 'look' && l.id === 1);
+  const first = stream.slice(0, cut).concat(stream.filter((l) => l.type === 'pick' && l.dir === 0));
+  const rest = stream.filter((l) => !first.includes(l));
+  const { page, errors } = await h.openApp(browser, server.url, {
+    routes: { '/api/directions': () => ({ ndjson: first.concat(rest) }) },
+  });
+  await h.startLooks(page);
+  
+
+  const cards = await page.$$eval('#directions-list .look-card:not(.look-loading)', (els) => els.map((c) => ({
+    name: c.querySelector('.look-name').textContent,
+    slots: c.querySelectorAll('.look-tile').length,
+    photos: c.querySelectorAll('.look-tile img').length,
+    swatches: c.querySelectorAll('.look-swatch').length,
+    heroAlt: (c.querySelector('.look-hero img') || {}).alt || null,
+    skeletons: c.querySelectorAll('.board-skel').length,
+  })));
+  assert.deepEqual(cards.map((c) => c.name), ['Country Club Classic', 'Hole in One Fun'], 'a look with 1 photo is left out');
+  assert.deepEqual(cards.map((c) => c.slots), [6, 6], '1 big + 5 small');
+  assert.equal(cards[0].photos, 6, 'first 6 found, not all 7');
+  assert.equal(cards[0].heroAlt, 'emerald balloon garland kit', 'the statement piece is the big photo');
+  assert.deepEqual([cards[1].photos, cards[1].swatches], [2, 4], 'slots that never filled show the look\'s colors');
+  assert.ok(cards.every((c) => c.skeletons === 0), 'no loading boxes once done');
+  // the hero is 2x2 in a 3-column grid
+  const g = await page.$eval('#directions-list .look-card .look-hero', (el) => {
+    const r = el.getBoundingClientRect(), small = el.parentElement.querySelectorAll('.look-tile')[1].getBoundingClientRect();
+    return { w: r.width / small.width, h: r.height / small.height };
+  });
+  assert.ok(g.w > 1.9 && g.h > 1.9, JSON.stringify(g));
+  assert.deepEqual(errors, []);
   await page.close();
 });

@@ -81,7 +81,8 @@ test('streams a board of real products: theme first, then one pick per piece', a
 
   assert.equal(lines[0].type, 'theme');
   assert.equal(lines[0].theme.name, 'Garden Bunny ONE');
-  assert.deepEqual(lines[0].pieces.map((p) => p.shot), ['setup', 'detail', 'detail']);
+  assert.deepEqual(lines[0].pieces, [], 'no look picked: nothing found yet');
+  assert.deepEqual(lines.filter((l) => l.type === 'piece').map((p) => p.shot), ['setup', 'detail', 'detail'], 'each piece announced as Claude writes it');
   assert.equal(lines.at(-1).type, 'done');
   const picks = lines.filter((l) => l.type === 'pick');
   assert.equal(picks.length, 3);

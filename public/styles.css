@@ -3369,10 +3369,12 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .look-name { font-family: 'Fraunces', Georgia, serif; font-size: 1.2rem; font-weight: 600; line-height: 1.2; }
 .look-go { font-size: 1.4rem; color: var(--text-light); }
 .look-desc { margin: 4px 0 10px; font-size: 0.85rem; color: var(--text-light); line-height: 1.35; }
-.look-tiles { display: grid; gap: 6px; }
-.look-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+/* Collage: 1 big photo (2x2) + 5 small, so a look reads at a glance. */
+.look-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.look-row { display: contents; }
 .look-tile { position: relative; overflow: hidden; border-radius: 10px; background: var(--surface-2); aspect-ratio: 1 / 1; }
-.look-tile.look-hero { aspect-ratio: 16 / 10; }
+.look-tile.look-hero { grid-column: span 2; grid-row: span 2; aspect-ratio: auto; }
+.look-tile.look-swatch { box-shadow: inset 0 0 0 1px rgba(0,0,0,0.06); }
 .look-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .look-loading .look-name { border-radius: 6px; margin-bottom: 10px; display: block; }
 .looks-again { justify-self: center; margin-top: 4px; }

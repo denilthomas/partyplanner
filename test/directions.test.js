@@ -33,7 +33,8 @@ before(async () => {
       const body = JSON.parse(init.body);
       anthropicCalls.push(body);
       const tool = body.tools[0].name;
-      const input = tool === 'propose_directions' ? DIRECTIONS : BOARD;
+      const i = Number((body.messages[0].content.match(/look (\d) of 3/) || [])[1]) - 1;
+      const input = tool === 'propose_look' ? (i === 0 ? { plan: DIRECTIONS.plan, look: DIRECTIONS.directions[0] } : { look: DIRECTIONS.directions[i] }) : BOARD;
       return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 't', name: tool, input }] }), { status: 200 });
     }
     if (u.startsWith('https://google.serper.dev')) {
@@ -61,29 +62,69 @@ const post = async (path, body) => {
   return { status: r.status, lines: type.includes('ndjson') ? (await r.text()).trim().split('\n').map((l) => JSON.parse(l)) : null, json: type.includes('json') && !type.includes('ndjson') ? await r.json() : null };
 };
 
-test('one sentence → stated plan details + 3 looks, each with real products', async () => {
+test('one sentence → stated plan details + 3 looks, written in parallel, each with real products', async () => {
+  anthropicCalls.length = 0;
+  serperCalls.length = 0;
   const { status, lines } = await post('/api/directions', { text: 'golf retirement for my dad, 40 people' });
   assert.equal(status, 200);
-  assert.match(anthropicCalls.at(-1).messages[0].content, /golf retirement for my dad/);
+  assert.equal(anthropicCalls.length, 3, 'one Claude call per look, in parallel');
+  assert.ok(anthropicCalls.every((c) => /golf retirement for my dad/.test(c.messages[0].content)));
+  assert.deepEqual(anthropicCalls.map((c) => (c.messages[0].content.match(/look \d of 3 — (\w+)/) || [])[1]).sort(), ['CLASSIC', 'COLOR', 'MINIMAL']);
+  assert.ok(anthropicCalls.every((c) => c.stream === true), 'streamed, so a look shows while the rest is written');
+  assert.equal(anthropicCalls.filter((c) => c.tools[0].input_schema.properties.plan).length, 1, 'only one look records the plan');
 
-  assert.equal(lines[0].type, 'plan');
   // only well-formed details survive: guests parsed, nonsense budget/setting/date dropped
-  assert.deepEqual(lines[0].plan, { eventType: 'Retirement', honoreeName: 'Dad', guestCount: 40, themePreference: 'golf' });
+  const plan = lines.find((l) => l.type === 'plan');
+  assert.deepEqual(plan.plan, { eventType: 'Retirement', honoreeName: 'Dad', guestCount: 40, themePreference: 'golf' });
 
-  assert.equal(lines[1].type, 'directions');
-  assert.deepEqual(lines[1].directions.map((d) => d.name), ['Country Club Classic', 'Hole in One Fun', 'Modern Fairway']);
-  assert.deepEqual(lines[1].directions[0].pieces.map((p) => p.shot), ['setup', 'detail', 'detail', 'detail']);
+  const looks = lines.filter((l) => l.type === 'look').sort((a, b) => a.id - b.id);
+  assert.deepEqual(looks.map((d) => d.name), ['Country Club Classic', 'Hole in One Fun', 'Modern Fairway']);
+  assert.deepEqual(looks.map((d) => d.role), ['classic', 'twist', 'minimal']);
+  const firstPiece = lines.findIndex((l) => l.type === 'piece' && l.dir === 0);
+  assert.ok(lines.findIndex((l) => l.type === 'look' && l.id === 0) < firstPiece, 'the look shows before its tiles');
+  assert.deepEqual(lines.filter((l) => l.type === 'piece' && l.dir === 0).map((p) => p.shot), ['setup', 'detail', 'detail', 'detail']);
 
   const picks = lines.filter((l) => l.type === 'pick');
-  assert.equal(picks.length, 11, 'one pick per piece across the 3 looks');
   assert.ok(picks.every((p) => [0, 1, 2].includes(p.dir)));
   const plates = picks.filter((p) => p.pick.item_name === 'emerald paper plates').map((p) => p.pick.product.title);
   assert.equal(new Set(plates).size, 2, 'the same listing never appears in two looks');
-  assert.equal(picks.find((p) => p.dir === 0 && p.index === 1).pick.pack_size, 24);
+  assert.equal(picks.find((p) => p.dir === 0 && p.index === 0).pick.item_name, 'emerald balloon garland kit');
+  assert.equal(picks.find((p) => p.dir === 0 && p.item_name === undefined && p.pick.item_name === 'emerald paper plates').pick.pack_size, 24);
 
+  // the third look only had 3 pieces: it gets broad searches so it is never thin
+  const third = picks.filter((p) => p.dir === 2);
+  assert.ok(third.filter((p) => p.pick.product).length >= 4, 'a thin look is topped up');
+  assert.deepEqual([...new Set(third.map((p) => p.index))].sort((a, b) => a - b), third.map((_, k) => k), 'tiles numbered without gaps');
+  assert.ok(serperCalls.some((c) => /^golf retirement party decorations/.test(c.q)), 'top-up searches lead with the theme and occasion');
+
+  assert.deepEqual(lines.filter((l) => l.type === 'look_done').map((l) => l.dir).sort(), [0, 1, 2]);
   const imageLookups = serperCalls.filter((c) => c.url.includes('/images')).length;
   assert.equal(imageLookups, 3, 'sharp-photo lookup only for the big piece of each look');
   assert.equal(lines.at(-1).type, 'done');
+});
+
+test('a look that never comes back does not block the others', async () => {
+  const before = global.fetch;
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith('https://api.anthropic.com') && /look 2 of 3/.test(JSON.parse(init.body).messages[0].content)) {
+      return new Response('{"error":{"message":"overloaded"}}', { status: 529 });
+    }
+    return before(url, init);
+  };
+  const { status, lines } = await post('/api/directions', { text: 'golf retirement for my dad' });
+  global.fetch = before;
+  assert.equal(status, 200);
+  assert.deepEqual(lines.filter((l) => l.type === 'look').map((l) => l.id).sort(), [0, 2]);
+  assert.equal(lines.at(-1).type, 'done');
+});
+
+test('no looks at all is a clear error', async () => {
+  const before = global.fetch;
+  global.fetch = async (url, init) => (String(url).startsWith('https://api.anthropic.com') ? new Response('{"error":{"message":"overloaded"}}', { status: 529 }) : before(url, init));
+  const { status, json } = await post('/api/directions', { text: 'golf retirement for my dad' });
+  global.fetch = before;
+  assert.equal(status, 502);
+  assert.match(json.error, /looks/);
 });
 
 test('empty description is a clear error', async () => {
@@ -106,7 +147,8 @@ test('board from a chosen look keeps its name, palette and found pieces', async 
 
   assert.equal(lines[0].type, 'theme');
   assert.equal(lines[0].theme.name, 'Country Club Classic', 'the chosen look, not the planner\'s new name');
-  assert.deepEqual(lines[0].pieces.map((p) => p.item_name), ['emerald balloon garland kit', 'emerald paper plates', 'scorecard sign', 'tee favors']);
+  assert.deepEqual(lines[0].pieces.map((p) => p.item_name), ['emerald balloon garland kit', 'emerald paper plates'], 'the board shows at once with what was already found');
+  assert.deepEqual(lines.filter((l) => l.type === 'piece').map((p) => [p.index, p.item_name]), [[2, 'scorecard sign'], [3, 'tee favors']]);
   const picks = lines.filter((l) => l.type === 'pick');
   assert.equal(picks.find((p) => p.index === 0).pick.product.title, 'Emerald Garland P1', 'seed pieces come back as they were');
   assert.equal(picks.length, 4);
@@ -121,15 +163,20 @@ test('names: lazy patterns lose to a real pun; the planner gets the bar and the 
   for (const lazy of ['Cool Blue Adventure', 'Rainbow Burst', 'Woodland Whimsy', 'Golden Elegance']) assert.ok(LAZY_NAME.test(lazy), lazy);
   assert.match(DIRECTIONS_SYSTEM, /Some BUNNY Turned One/);
   assert.match(DIRECTIONS_SYSTEM, /Our Little Pumpkin/);
-  assert.match(DIRECTIONS_SYSTEM, /Never: adjective \+ color \+ buzzword/);
-  assert.match(DIRECTIONS_SYSTEM, /kids' birthdays \(ages 2-12\) follow what the kid is into, not the season/);
-  assert.match(DIRECTIONS_SYSTEM, /2 looks draw their colors and materials from the season/);
+  assert.match(DIRECTIONS_SYSTEM, /Never adjective \+ color \+ buzzword/);
+  assert.match(DIRECTIONS_SYSTEM, /Kids' birthdays \(ages 2-12\) follow what the kid is into, not the season/);
   assert.match(DIRECTIONS_SYSTEM, /Never guess a gender or relationship/);
 });
 
-test('the planner is told today\'s date (for the season) and asked for 5 name candidates', async () => {
+test('each look gets today\'s date (for the season), a fixed job, name candidates and the zones', async () => {
+  const { LOOK_ROLES, DIRECTIONS_SYSTEM } = require('../server.js')._board;
   await post('/api/directions', { text: 'Retirement.' });
   const body = anthropicCalls.at(-1);
   assert.match(body.messages[0].content, /Today is \d{4}-\d{2}-\d{2}\./);
-  assert.ok(body.tools[0].input_schema.properties.directions.items.required.includes('name_options'));
+  assert.ok(body.tools[0].input_schema.properties.look.required.includes('name_options'));
+  assert.match(LOOK_ROLES.find((r) => r.key === 'twist').brief, /season of the party date/);
+  assert.match(LOOK_ROLES.find((r) => r.key === 'minimal').brief, /No balloons/);
+  assert.match(LOOK_ROLES.find((r) => r.key === 'classic').brief, /balloon/);
+  assert.match(DIRECTIONS_SYSTEM, /dessert table: themed cupcake stand/);
+  assert.match(DIRECTIONS_SYSTEM, /Never niche colors/);
 });

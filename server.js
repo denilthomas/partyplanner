@@ -4,6 +4,7 @@ const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
 const { searchProducts, searchKits, findListing, isSearchLink } = require('./mcp-servers/serper-search');
+const { parsePartialJson } = require('./lib/partial-json');
 const { buildCheckoutPlan, createUCPCheckout, completeUCPCheckout } = require('./mcp-servers/ucp-checkout');
 
 const app = express();
@@ -176,8 +177,61 @@ app.post('/api/checkout/complete', async (req, res) => {
 const FACETS = ['backdrop', 'table', 'accent'];
 
 // Call Anthropic Messages API with a forced single-tool call; return the tool input object.
-async function callAgentTool({ system, tool, messages, max_tokens = 2048, model = AGENT_MODEL }) {
+// Like callAgentTool, but streams: onPartial(input) is called with the
+// tool input parsed so far as Claude writes it, then onPartial(input, true)
+// once complete. Lets us show a look and start its searches while Claude is
+// still writing the rest. Falls back to a plain JSON reply (tests).
+async function streamAgentTool({ system, tool, messages, max_tokens = 2048, model = AGENT_MODEL, timeout = CLAUDE_TIMEOUT_MS, onPartial = () => {} }) {
   const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    signal: AbortSignal.timeout(timeout),
+    headers: { 'Content-Type': 'application/json', 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
+    body: JSON.stringify({ model, max_tokens, system, tools: [tool], tool_choice: { type: 'tool', name: tool.name }, messages, stream: true }),
+  });
+  const type = response.headers.get('content-type') || '';
+  if (!type.includes('event-stream')) {
+    const data = await response.json();
+    if (!response.ok) throw new Error(data?.error?.message || `Anthropic error ${response.status}`);
+    const block = (data.content || []).find((b) => b.type === 'tool_use');
+    if (!block) throw new Error('No tool_use in agent response');
+    onPartial(block.input, true);
+    return block.input;
+  }
+  if (!response.ok) throw new Error(`Anthropic error ${response.status}`);
+  const decoder = new TextDecoder();
+  let buf = '';
+  let json = '';
+  let lastSeen = '';
+  for await (const chunk of response.body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let nl;
+    let grew = false;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      let ev;
+      try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+      if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic stream error');
+      if (ev.type === 'content_block_delta' && ev.delta?.type === 'input_json_delta') { json += ev.delta.partial_json || ''; grew = true; }
+    }
+    if (grew && json.length - lastSeen.length > 0) {
+      lastSeen = json;
+      const partial = parsePartialJson(json);
+      if (partial) onPartial(partial, false);
+    }
+  }
+  let input;
+  try { input = JSON.parse(json || '{}'); } catch { input = parsePartialJson(json) || {}; }
+  onPartial(input, true);
+  return input;
+}
+
+const CLAUDE_TIMEOUT_MS = Number(process.env.CLAUDE_TIMEOUT_MS) || 25000;
+
+async function callAgentTool({ system, tool, messages, max_tokens = 2048, model = AGENT_MODEL, timeout = CLAUDE_TIMEOUT_MS }) {
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    signal: AbortSignal.timeout(timeout),
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -447,10 +501,10 @@ const BOARD_PLANNER_SYSTEM = [
   'PIECES',
   '- 2-3 pieces with shot "setup": products sellers photograph as a styled party scene, such as a balloon garland arch kit, a backdrop banner or backdrop with stand, or a table decoration set. These are the big inspiration shots.',
   '- 5-7 pieces with shot "detail": close-up items such as paper plates, napkins, cups, cake topper, centerpiece or bud vases, favor bags, straws or a small sign.',
-  '- Cover the wall or entrance, the table and the small accents; do not repeat the same kind of item.',
-  '- search_query: 3-6 plain shopping words a Target/Walmart/Amazon search would match: the main color plus the item (e.g. "sage green balloon garland kit", "pink gingham paper napkins"). Do not stack several colors or niche adjectives; overly specific queries find nothing.',
+  '- Cover the zones of a party: statement (balloon arch, backdrop, throne chair, bows, neon sign), dessert table (themed cupcake stand, cake topper, cake stand, cupcake toppers or wrappers, dessert plates, treat jars), tabletop, accents (garland, sign, florals, candles), guest of honor (sash, crown, high chair banner) and favors. Do not repeat the same kind of item.',
+  '- search_query: 3-6 plain shopping words stores match: the theme word + the item, plus the occasion or ONE plain color if it helps (e.g. "cherry cupcake stand", "red gingham napkins", "cherry baby shower banner"). Never niche colors (burgundy, dusty rose, sage, champagne): say red, pink, green, gold. Overly specific queries find nothing.',
   '- The motif appears on at most 3 pieces; the rest are solid or simple patterns in the palette, so the board feels styled, not themed-to-death.',
-  '- Never include food.',
+  '- No food listings, but dessert-table pieces are welcome: they bring the desserts into the look.',
   '',
   'PERSONALIZED PIECES',
   '- Personalized items (a name or age banner, a "Happy 4th Birthday" sign, a custom cake topper) are often the centerpiece of a kid\'s party.',
@@ -551,11 +605,14 @@ const FIT_SYSTEM = [
   'You check store listings for a party mood board. Pick the FIRST listing that fits; return -1 if none do.',
   'A listing does NOT fit when:',
   '- it is made for a different occasion than this party (e.g. baby shower, gender reveal, bridal, Christmas, Halloween, a different age number) — generic listings that name many occasions are fine;',
-  '- its photo shows a name, date or message for a different person or occasion (except personalized items, whose sample name will be replaced);',
+  '- its photo or title shows a message, age or occasion that does not match this party (e.g. "Emily is 5" or "Happy 5th Birthday" on a baby shower). For personalized items the sample NAME will be replaced, but its age and occasion must still match;',
   '- its main colors clearly clash with the look (e.g. rainbow or red items on an emerald-and-gold board);',
   '- it shows a licensed character or brand the party did not ask for.',
   'Be practical: close colors are fine; do not reject for small details.',
+  'If several fit, prefer one whose photo shows the item styled at a party (in use, with desserts or decor) over a plain product shot.',
 ].join('\n');
+const FIT_LOOSE = '\nLAST TRY: be generous on colors and style — only reject a wrong occasion, age or message, or an unasked-for character.';
+const FIT_TIMEOUT_MS = Number(process.env.FIT_TIMEOUT_MS) || 8000;
 
 const FIT_TOOL = {
   name: 'choose_listing',
@@ -580,13 +637,14 @@ async function fitCheck(piece, cands, ctx = {}) {
     const content = photos
       ? [{ type: 'text', text }, ...cands.map((c) => ({ type: 'image', source: { type: 'url', url: c.image } }))]
       : text;
-    const out = await callAgentTool({ system: FIT_SYSTEM, tool: FIT_TOOL, messages: [{ role: 'user', content }], max_tokens: 200, model: fitModel });
+    const out = await callAgentTool({ system: FIT_SYSTEM + (ctx.loose ? FIT_LOOSE : ''), tool: FIT_TOOL, messages: [{ role: 'user', content }], max_tokens: 200, model: fitModel, timeout: FIT_TIMEOUT_MS });
     const i = parseInt(out.index, 10);
     return Number.isInteger(i) && i >= -1 && i < cands.length ? i : null;
   };
   try {
     return await ask(withPhotos);
   } catch (err) {
+    if (err.name === 'TimeoutError') { console.error('[fit] timed out; keeping search order'); return null; }
     if (/model/i.test(err.message) && fitModel !== AGENT_MODEL) { // fast model unavailable: use the main one from now on
       console.error('[fit] falling back to', AGENT_MODEL, '-', err.message);
       fitModel = AGENT_MODEL;
@@ -612,23 +670,40 @@ const withPhotoLimit = (piece) => (piece.shot === 'setup' ? 3 : 4);
 // with fewer words: without color words, then just the item name.
 const COLOR_WORDS = /\b(and|pastel|metallic|matte|light|dark|deep|soft|muted|dusty|sage|cream|ivory|ecru|beige|tan|sand|champagne|gold|golden|silver|rose|blush|pink|red|coral|peach|orange|terracotta|rust|yellow|mustard|butter|green|emerald|forest|olive|mint|teal|turquoise|blue|navy|powder|baby|lavender|lilac|purple|plum|burgundy|maroon|brown|black|white|gray|grey|neutral|neutrals)\b/gi;
 
-function queryLadder(piece) {
+// The theme word and occasion find what stores actually sell ("cherry baby
+// shower cupcake stand"); niche colors often find nothing. On a miss: the
+// theme + occasion + item, then just the item; the last tries are judged
+// loosely so a near-fit beats an empty slot.
+const OCCASION_WORD = (o) => {
+  const t = String(o || '').toLowerCase();
+  if (/birthday/.test(t)) return /\b(1st|first)\b/.test(t) ? 'first birthday' : 'birthday';
+  return t.replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
+};
+
+function queryLadder(piece, ctx = {}) {
   const first = String(piece.search_query || piece.item_name || '').trim();
-  const plain = first.replace(COLOR_WORDS, ' ').replace(/\s+/g, ' ').trim();
   const name = String(piece.item_name || '').trim();
-  return [...new Set([first, plain, name].filter((q) => q && q.split(' ').length >= 1))];
+  const theme = String(ctx.theme || '').replace(/["']/g, '').trim();
+  const occasion = OCCASION_WORD(ctx.occasion);
+  const has = (q, w) => !w || q.toLowerCase().includes(w.toLowerCase());
+  const themed = [has(name, theme) ? '' : theme, has(name, occasion) ? '' : occasion, name].filter(Boolean).join(' ');
+  const plain = first.replace(COLOR_WORDS, ' ').replace(/\s+/g, ' ').trim();
+  const rungs = [first, theme ? themed : plain, name];
+  return [...new Set(rungs.filter(Boolean))];
 }
 
 async function findBoardProduct(piece, used, misses, ctx = {}) {
   const tried = [];
   let rejected = 0;
-  for (const q of queryLadder(piece)) {
+  const ladder = queryLadder(piece, ctx);
+  for (const [k, q] of ladder.entries()) {
     tried.push(q);
-    const r = await chooseFrom(await searchProducts(q, 5), piece, used, ctx);
+    const loose = k > 0 && k === ladder.length - 1;
+    const r = await chooseFrom(await searchProducts(q, 5), piece, used, loose ? { ...ctx, loose } : ctx);
     if (r.c) return r.c;
     if (r.rejected) rejected++;
   }
-  const kit = await chooseFrom(await searchKits(piece.item_name || tried[0], 3), piece, used, ctx);
+  const kit = await chooseFrom(await searchKits(ladder[1] || tried[0], 3), piece, used, { ...ctx, loose: true });
   if (kit.c) return kit.c;
   if (kit.rejected) rejected++;
   if (misses) misses.push({ item: piece.item_name, tried, rejected_by_fit: rejected });
@@ -667,6 +742,7 @@ function fitContext(plan = {}, look = {}) {
     description: look.description || null,
     palette: look.palette || [],
     licensed: plan.themePreference || null,
+    theme: (look.signature_motif && look.signature_motif !== 'none' ? look.signature_motif : '') || plan.themePreference || '',
   };
 }
 
@@ -691,25 +767,6 @@ function pickFor(piece, c) {
 // Finds a product for each piece in parallel and streams it as it lands.
 // `extra` is merged into every event (e.g. { dir: 1 } for directions).
 // `lookup(index)` says whether to look for a sharper photo / exact page.
-async function streamPieces(pieces, { send, used, misses, ctx = {}, extra = {}, offset = 0, lookup = () => true, onPick = () => {} }) {
-  await Promise.all(pieces.map(async (piece, i) => {
-    const index = i + offset;
-    let c = null;
-    try { c = await findBoardProduct(piece, used, misses, ctx); } catch (err) { console.error('[board] search failed:', err.message); }
-    const pick = pickFor(piece, c);
-    onPick(pick);
-    send({ type: 'pick', ...extra, index, pick });
-    if (c && lookup(index, piece)) {
-      try {
-        const found = await findListing(c.name, c.retailer);
-        const ev = { type: 'image', ...extra, index };
-        if (found.image && found.image !== c.image) ev.url = found.image;
-        if (found.link && isSearchLink(c.url)) ev.link = found.link; // exact product page
-        if (ev.url || ev.link) send(ev);
-      } catch (err) { console.error('[board] full image failed:', err.message); }
-    }
-  }));
-}
 
 // Streams newline-delimited JSON so the phone can paint as results land:
 //   {type:'theme', theme, pieces}  → after the planner (~a few seconds)
@@ -727,57 +784,98 @@ app.post('/api/moodboard', async (req, res) => {
   const pref = themePreferenceOf(plan, theme_preference);
   const seedPicks = (Array.isArray(seed) ? seed : []).filter((p) => p && p.product && p.product.title).slice(0, 4);
   const t0 = Date.now();
-  let board;
-  try {
-    let userMsg = `Party plan:\n${planLines(plan)}\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
-    if (direction && direction.name) {
-      userMsg += `\n\nThe user chose this look — keep it exactly (same name, palette and motif):\n` +
-        `- Name: ${String(direction.name).slice(0, 60)}\n- Description: ${String(direction.description || '').slice(0, 300)}\n` +
-        `- Palette: ${(direction.palette || []).slice(0, 5).join(', ')}\n- Motif: ${String(direction.signature_motif || 'none').slice(0, 40)}`;
-      if (seedPicks.length) {
-        userMsg += `\nAlready on the board (do not repeat these kinds of item): ${seedPicks.map((p) => p.item_name).join('; ')}.` +
-          `\nPlan ${Math.max(4, 9 - seedPicks.length)}-${Math.max(5, 10 - seedPicks.length)} MORE pieces that complete the board.`;
-      }
+  let userMsg = `Party plan:\n${planLines(plan)}\nTheme / vibe: ${pref || '(none given — choose a fitting one)'}`;
+  if (direction && direction.name) {
+    userMsg += `\n\nThe user chose this look — keep it exactly (same name, palette and motif):\n` +
+      `- Name: ${String(direction.name).slice(0, 60)}\n- Description: ${String(direction.description || '').slice(0, 300)}\n` +
+      `- Palette: ${(direction.palette || []).slice(0, 5).join(', ')}\n- Motif: ${String(direction.signature_motif || 'none').slice(0, 40)}`;
+    if (seedPicks.length) {
+      userMsg += `\nAlready on the board (do not repeat these kinds of item): ${seedPicks.map((p) => p.item_name).join('; ')}.` +
+        `\nPlan ${Math.max(4, 9 - seedPicks.length)}-${Math.max(5, 10 - seedPicks.length)} MORE pieces that complete the board.`;
     }
-    board = await callAgentTool({
-      system: BOARD_PLANNER_SYSTEM,
-      tool: BOARD_TOOL,
-      messages: [{ role: 'user', content: userMsg }],
+  }
+
+  // The board shows as soon as there's something to show: right away for a
+  // look the user picked (its name and found pieces are known), otherwise
+  // once Claude has written the theme. Each piece is searched as soon as
+  // Claude has written it.
+  let send = null;
+  let ended = false;
+  const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
+  const used = new Set();
+  const misses = [];
+  let subtotal = 0;
+  let tFirst = seedPicks.length ? 0 : null;
+  let tTheme = null;
+  let theme = null;
+  const maxNew = Math.max(0, 10 - seedPicks.length);
+  const started = new Set();
+  const tasks = [];
+  res.on('close', () => { if (!ended) { ended = true; console.log('[moodboard] timings', JSON.stringify({ total_ms: Date.now() - t0, end: 'client left' })); } });
+
+  const sendTheme = (t) => {
+    theme = t;
+    tTheme = Date.now() - t0;
+    out({ type: 'theme', theme, pieces: seedPicks.map(pieceSummary) });
+    seedPicks.forEach((pick, index) => { // already found: straight back
+      used.add(listingKey({ url: pick.product.link, name: pick.product.title }));
+      used.add(String(pick.product.title).toLowerCase().slice(0, 60));
+      subtotal += +(pick.product.price * (pick.quantity || 1)).toFixed(2);
+      out({ type: 'pick', index, pick });
     });
+  };
+  if (direction && direction.name) {
+    sendTheme({ name: direction.name, description: direction.description || '', palette: direction.palette || [], signature_motif: direction.signature_motif || '' });
+  }
+
+  let count = 0;
+  const runPiece = async (piece) => {
+    const index = seedPicks.length + count++;
+    out({ type: 'piece', ...pieceSummary(piece, index) });
+    let c = null;
+    try { c = await findBoardProduct(piece, used, misses, fitContext(plan, theme)); } catch (err) { console.error('[board] search failed:', err.message); }
+    const pick = pickFor(piece, c);
+    subtotal += pick.line_total;
+    if (pick.product && tFirst == null) tFirst = Date.now() - t0;
+    out({ type: 'pick', index, pick });
+    if (!c) return;
+    try {
+      const found = await findListing(c.name, c.retailer);
+      const ev = { type: 'image', index };
+      if (found.image && found.image !== c.image) ev.url = found.image;
+      if (found.link && isSearchLink(c.url)) ev.link = found.link;
+      if (ev.url || ev.link) out(ev);
+    } catch (err) { console.error('[board] full image failed:', err.message); }
+  };
+
+  const onPartial = (board, final) => {
+    if (!board) return;
+    if (!theme && board.name && (board.pieces !== undefined || final)) {
+      sendTheme({ name: board.name, description: board.description || '', palette: board.palette || [], signature_motif: board.signature_motif || '' });
+    }
+    if (!theme) return;
+    const pieces = (board.pieces || []).slice(0, maxNew);
+    pieces.forEach((p, j) => {
+      const complete = final || j < (board.pieces || []).length - 1;
+      if (!complete || started.has(j) || !p || !(p.search_query || p.item_name)) return;
+      started.add(j);
+      tasks.push(runPiece(p));
+    });
+  };
+
+  try {
+    await streamAgentTool({ system: BOARD_PLANNER_SYSTEM, tool: BOARD_TOOL, messages: [{ role: 'user', content: userMsg }], onPartial, timeout: 40000 });
   } catch (err) {
     console.error('[moodboard] planner failed:', err.message);
-    return res.status(500).json({ error: 'Mood board failed', detail: err.message, picks: [] });
+    if (!send) return res.status(500).json({ error: 'Mood board failed', detail: err.message, picks: [] });
   }
-  const pieces = (board.pieces || []).slice(0, Math.max(0, 10 - seedPicks.length));
-  if (!pieces.length && !seedPicks.length) return res.status(502).json({ error: 'The planner returned no pieces' });
-  const tPlan = Date.now() - t0;
-  const send = startNdjson(res);
-
-  const theme = direction && direction.name
-    ? { name: direction.name, description: direction.description || '', palette: direction.palette || [], signature_motif: direction.signature_motif || '' }
-    : { name: board.name, description: board.description || '', palette: board.palette || [], signature_motif: board.signature_motif || '' };
-  send({ type: 'theme', theme, pieces: [...seedPicks, ...pieces].map(pieceSummary) });
-
-  // Seed pieces were already found: send them straight back.
-  const used = new Set();
-  let subtotal = 0;
-  seedPicks.forEach((pick, index) => {
-    used.add(listingKey({ url: pick.product.link, name: pick.product.title }));
-    used.add(String(pick.product.title).toLowerCase().slice(0, 60));
-    subtotal += +(pick.product.price * (pick.quantity || 1)).toFixed(2);
-    send({ type: 'pick', index, pick });
-  });
-
-  let tFirst = seedPicks.length ? 0 : null;
-  const misses = [];
-  await streamPieces(pieces, {
-    send, used, misses, offset: seedPicks.length, ctx: fitContext(plan, theme),
-    onPick: (pick) => { subtotal += pick.line_total; if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
-  });
-  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: pieces.length - misses.length + seedPicks.length, of: pieces.length + seedPicks.length };
+  if (!send) return res.status(502).json({ error: 'The planner returned no pieces' });
+  await Promise.all(tasks);
+  const timings = { theme_ms: tTheme, first_product_ms: tFirst, total_ms: Date.now() - t0, found: started.size - misses.length + seedPicks.length, of: started.size + seedPicks.length };
   if (misses.length) console.log('[moodboard] no product for', JSON.stringify(misses));
   console.log('[moodboard] timings', JSON.stringify(timings));
-  send({ type: 'done', subtotal: +subtotal.toFixed(2), budget: plan.budget || null, timings });
+  out({ type: 'done', subtotal: +subtotal.toFixed(2), budget: plan.budget || null, timings });
+  ended = true;
   res.end();
 });
 
@@ -796,79 +894,88 @@ app.post('/api/moodboard', async (req, res) => {
 //   {type:'image', dir, index, url?, link?}   → sharper photo for the big piece
 //   {type:'done', timings}
 
+// Each look has a fixed job, so the three can't come out alike, and each is
+// written by its own Claude call, in parallel, so all three arrive at once.
+const LOOK_ROLES = [
+  { key: 'classic', brief: 'CLASSIC: the theme the way most people picture it, in its signature colors. Amount: full, every zone filled. Style: classic and playful. Statement piece: a balloon garland or balloon arch kit.' },
+  { key: 'twist', brief: 'COLOR TWIST: the same theme in a clearly different palette (its main color must differ from the classic look\'s). For 1st birthdays and grown-up parties take the palette from the season of the party date (or the coming weeks). Amount: balanced. Style: rustic and natural, works outdoors. Statement piece: a backdrop, a flower or table set, or for a shower a throne or accent chair. No balloons.' },
+  { key: 'minimal', brief: 'MINIMAL: a few clean, elegant pieces, mostly white or cream with the theme as a small accent (season-neutral). Style: modern and elegant. Statement piece: big satin bows or ribbon, or a neon sign. No balloons.' },
+];
+
 const DIRECTIONS_SYSTEM = [
   'You are the creative director for Utsav, an app that helps families throw beautiful parties at home with store-bought supplies.',
-  'The user described their celebration in their own words. Do two things.',
+  'The user described their celebration. We show them 3 looks side by side; you write ONE of them, with the job given in the message. The other two looks are written separately, so stick to your job: it keeps the three different.',
   '',
-  '1. plan: fill ONLY the details the user actually said (occasion, who it is for, age, guest count, budget, indoor/outdoor, date, any theme or vibe they named). Leave everything else out. Never guess.',
+  'FIT',
+  '- Build from what the user said. If they named a theme or interest (cherries, dinosaurs, Paw Patrol), your look is a take on THAT.',
+  '- If they named a feel (rustic, elegant, pastel), keep their feel even if your job says another style; vary colors, amount and statement piece instead.',
+  '- Fit the occasion and who it is for (a retirement is not a kid\'s birthday; a 1-year-old is not a 7-year-old). Kids\' birthdays (ages 2-12) follow what the kid is into, not the season.',
+  '- Outdoors or backyard: every piece must work outside.',
   '',
-  '2. directions: exactly 3 looks the user can choose between by looking at them.',
-  '- Build them from what the user said. If they named an interest (dinosaurs, Paw Patrol) or a feel (elegant, soft pastel), all 3 looks are distinct takes on THAT — never ignore it.',
-  '- Every look must fit the occasion and who it is for (a retirement is not a kid\'s birthday; a 1-year-old is not a 7-year-old).',
-  '- SEASON: kids\' birthdays (ages 2-12) follow what the kid is into, not the season. For 1st birthdays and grown-up parties, 2 looks draw their colors and materials from the season of the party date (or the coming weeks if no date) and 1 stays season-neutral. Season shapes colors and materials only — no snowflakes or pumpkins unless asked.',
-  '',
-  'NAMES — the name sets the tone, so put effort in.',
-  '- A good name is real wordplay or a phrase people actually say, tied to THIS party (occasion, age, season, name), and its pun names the look (bunny → bunnies, pumpkin → pumpkins).',
+  'NAME: the name sets the tone, so put effort in.',
+  '- Real wordplay or a phrase people actually say, tied to THIS party (occasion, age, season, name), and its pun names the look (bunny → bunnies, pumpkin → pumpkins).',
   '- The bar, from real parties: "Some BUNNY Turned One", "ONE-derful Trip Around the Sun", "Our Little Pumpkin Is on the Way" (fall baby shower), "A Little Cutie Is on the Way" (summer, clementines), "Three-Rex", "Wild ONE", "Oh Buoy", "Fifty & Fabulous", "Tee\'d Off From Work".',
-  '- Never: adjective + color + buzzword ("Cool Blue Adventure", "Rainbow Burst", "Golden Elegance", "Woodland Whimsy"). Banned filler words: adventure, burst, whimsy, whimsical, elegance, dreamy, vibes, oasis, extravaganza, wonderland (unless a real pun like ONEderland), magic, magical.',
-  '- Use the person\'s name or age in the name when known ("Three-Rex, Leo Is Three!" or "Leo\'s Three-Rex Party"). Never guess a gender or relationship the user did not state.',
-  '- name_options: write 5 candidates first, then set name to the best one by the bar above.',
-  '- description: one plain sentence saying what it actually is, in words a parent would text a friend (e.g. "Dinosaurs in green and orange, with a volcano cake topper").',
-  '- palette: 3-4 hex colors. signature_motif: one motif or "none".',
-  '- pieces: exactly 4 that best show the look at a glance: 1 with shot "setup" (balloon garland arch kit, backdrop, or table set) and 3 with shot "detail" (plates, napkins, cups, cake topper, centerpiece, favors, sign).',
-  '- Do not repeat the same item across the three looks.',
+  '- Never adjective + color + buzzword ("Cool Blue Adventure", "Rainbow Burst", "Golden Elegance"). Banned: adventure, burst, whimsy, whimsical, elegance, dreamy, vibes, oasis, extravaganza, magic, magical.',
+  '- Use the person\'s name or age when known. Never guess a gender or relationship the user did not state.',
+  '- name_options: 3 candidates, then name = the best. description: one plain sentence a parent would text a friend ("Red gingham and cherries with a big balloon arch").',
+  '- palette: 3-4 hex colors. signature_motif: one motif (e.g. "cherries") or "none".',
   '',
-  'PIECE RULES',
-  '- search_query: 3-6 plain shopping words: the main color plus the item (e.g. "emerald green paper plates"). No stacked colors or niche adjectives.',
-  '- Never include food.',
-  '- Licensed characters (Paw Patrol, Bluey…) only if the user asked for them; then use official licensed party supplies, set licensed true and put the franchise name in search_query.',
-  '- A personalized piece (name or age banner, sign, cake topper) is welcome when a name or age was given; set personalized true and include "personalized" in search_query, never the actual name.',
-  '- pack_size: for items used per guest (plates, cups, napkins, favor bags), the typical pack size (e.g. 16 or 24); omit for one-per-party items.',
-  '- bucket: one of tabletop, wall_backdrop, accent_decor, activity_favors.',
+  'PIECES: exactly 8, chosen by zone of the party so the look shows the whole party:',
+  '- 1 statement piece from your job, shot "setup", bucket wall_backdrop.',
+  '- 2 dessert table: themed cupcake stand, cake topper, cake stand, cupcake toppers or wrappers, dessert plates, treat jars. No food listings, but these pieces bring the desserts into the look.',
+  '- 2 tabletop: plates, napkins, cups, tablecloth, centerpiece.',
+  '- 1 accent: garland, sign, florals, candles, bows.',
+  '- 1 guest of honor or favors: e.g. "mom to be" sash, birthday crown, high chair banner, favor boxes, guest book.',
+  '- 1 more from any zone that best shows your look.',
+  '- shot "detail" for all but the statement piece.',
+  '',
+  'SEARCH QUERIES',
+  '- search_query: 3-6 plain shopping words stores match: the theme word + the item, plus the occasion or ONE plain color if it helps ("cherry cupcake stand", "red gingham napkins", "cherry baby shower banner"). Never niche colors (burgundy, dusty rose, sage, champagne): say red, pink, green, gold.',
+  '- Licensed characters (Paw Patrol, Bluey…) only if the user asked; then use official licensed party supplies, set licensed true and put the franchise name in search_query (the minimal look may use just the colors).',
+  '- Personalized pieces (name or age banner, custom cake topper) are welcome when a name or age was given: personalized true, "personalized" in search_query, never the actual name.',
+  '- pack_size: for per-guest items (plates, cups, napkins, favor bags), the typical pack size; omit otherwise. bucket: tabletop, wall_backdrop, accent_decor or activity_favors.',
 ].join('\n');
 
 const PIECE_SCHEMA = BOARD_TOOL.input_schema.properties.pieces.items;
 
-const DIRECTIONS_TOOL = {
-  name: 'propose_directions',
-  description: 'Record the plan details the user stated and propose 3 distinct looks with 4 key pieces each.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      plan: {
-        type: 'object',
-        properties: {
-          eventType: { type: 'string', description: 'e.g. "Birthday", "Retirement", "Baby shower"' },
-          honoreeName: { type: 'string' },
-          honoreeAge: { type: 'integer' },
-          guestCount: { type: 'integer' },
-          budget: { type: 'number' },
-          setting: { type: 'string', enum: ['indoor', 'outdoor', 'both'] },
-          partyDate: { type: 'string', description: 'YYYY-MM-DD' },
-          themePreference: { type: 'string', description: 'A theme or vibe the user named, verbatim' },
-        },
-      },
-      directions: {
-        type: 'array',
-        minItems: 3,
-        maxItems: 3,
-        items: {
-          type: 'object',
-          properties: {
-            name_options: { type: 'array', items: { type: 'string' }, description: '5 candidate names, before choosing' },
-            name: { type: 'string', description: 'The best of name_options' },
-            description: { type: 'string', description: 'One plain sentence: what it actually is' },
-            palette: { type: 'array', items: { type: 'string' } },
-            signature_motif: { type: 'string' },
-            pieces: { type: 'array', items: PIECE_SCHEMA },
-          },
-          required: ['name_options', 'name', 'description', 'palette', 'pieces'],
-        },
-      },
-    },
-    required: ['plan', 'directions'],
+const LOOK_SCHEMA = {
+  type: 'object',
+  properties: {
+    occasion: { type: 'string', description: 'The occasion in 1-3 words, e.g. "baby shower", "first birthday", "retirement"' },
+    name_options: { type: 'array', items: { type: 'string' }, description: '3 candidate names, before choosing' },
+    name: { type: 'string', description: 'The best of name_options' },
+    description: { type: 'string', description: 'One plain sentence: what it actually is' },
+    palette: { type: 'array', items: { type: 'string' } },
+    signature_motif: { type: 'string' },
+    pieces: { type: 'array', items: PIECE_SCHEMA },
+  },
+  required: ['name_options', 'name', 'description', 'palette', 'pieces'],
+};
+
+const PLAN_SCHEMA = {
+  type: 'object',
+  properties: {
+    eventType: { type: 'string', description: 'e.g. "Birthday", "Retirement", "Baby shower"' },
+    honoreeName: { type: 'string' },
+    honoreeAge: { type: 'integer' },
+    guestCount: { type: 'integer' },
+    budget: { type: 'number' },
+    setting: { type: 'string', enum: ['indoor', 'outdoor', 'both'] },
+    partyDate: { type: 'string', description: 'YYYY-MM-DD' },
+    themePreference: { type: 'string', description: 'A theme or vibe the user named, verbatim' },
   },
 };
+
+// Look 0 also records the plan details the user stated (fill only what was said).
+const lookTool = (withPlan) => ({
+  name: 'propose_look',
+  description: withPlan ? 'Record the plan details the user stated, then propose your one look with 8 pieces.' : 'Propose your one look with 8 pieces.',
+  input_schema: {
+    type: 'object',
+    properties: withPlan ? { plan: PLAN_SCHEMA, look: LOOK_SCHEMA } : { look: LOOK_SCHEMA },
+    required: withPlan ? ['plan', 'look'] : ['look'],
+  },
+});
 
 // Lazy names slip through sometimes; prefer a candidate without filler words.
 const LAZY_NAME = /\b(adventure|burst|whimsy|whimsical|elegance|dreamy|vibes?|oasis|extravaganza|magic|magical)\b/i;
@@ -900,50 +1007,129 @@ app.post('/api/directions', async (req, res) => {
   const words = String(text).trim().slice(0, 500);
   if (!words) return res.status(400).json({ error: 'Tell us what you are celebrating' });
   const t0 = Date.now();
-  let out;
-  try {
-    const knownLines = Object.keys(cleanPlan(known)).length ? `\n\nAlready known about this party:\n${planLines(known)}` : '';
-    out = await callAgentTool({
-      system: DIRECTIONS_SYSTEM,
-      tool: DIRECTIONS_TOOL,
-      messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${new Date().toISOString().slice(0, 10)}.` }],
-      max_tokens: 3000,
-    });
-  } catch (err) {
-    console.error('[directions] planner failed:', err.message);
-    return res.status(500).json({ error: 'Could not come up with looks', detail: err.message });
-  }
-  const directions = (out.directions || []).slice(0, 3).map((d) => ({
-    name: bestName(d).slice(0, 60),
-    description: String(d.description || '').slice(0, 300),
-    palette: (d.palette || []).slice(0, 4),
-    signature_motif: d.signature_motif || 'none',
-    pieces: (d.pieces || []).slice(0, 4),
-  })).filter((d) => d.pieces.length);
-  if (!directions.length) return res.status(502).json({ error: 'No looks came back' });
-  const tPlan = Date.now() - t0;
-  const send = startNdjson(res);
+  const knownPlan = cleanPlan(known);
+  const knownLines = Object.keys(knownPlan).length ? `\n\nAlready known about this party:\n${planLines(known)}` : '';
+  const today = new Date().toISOString().slice(0, 10);
 
-  send({ type: 'plan', plan: cleanPlan(out.plan) });
-  send({
-    type: 'directions',
-    directions: directions.map((d, id) => ({ id, name: d.name, description: d.description, palette: d.palette, signature_motif: d.signature_motif, pieces: d.pieces.map(pieceSummary) })),
-  });
-
-  const used = new Set(); // no listing appears in two looks
+  // NDJSON starts with the first thing worth showing, so a total failure
+  // can still be a normal error response.
+  let send = null;
+  let ended = false;
+  const out = (obj) => { if (ended) return; if (!send) send = startNdjson(res); send(obj); };
+  const timings = { first_look_ms: null, first_product_ms: null, total_ms: null, found: [0, 0, 0], of: [0, 0, 0] };
   const misses = [];
-  let tFirst = null;
-  const plan = { ...cleanPlan(known), ...cleanPlan(out.plan) };
-  await Promise.all(directions.map((d, dir) => streamPieces(d.pieces, {
-    send, used, misses, extra: { dir }, ctx: fitContext(plan, d),
-    lookup: (index, piece) => piece.shot === 'setup', // sharp photo for the big tile only
-    onPick: (pick) => { if (pick.product && tFirst == null) tFirst = Date.now() - t0; },
-  })));
-  const total = directions.reduce((n, d) => n + d.pieces.length, 0);
-  const timings = { plan_ms: tPlan, first_product_ms: tFirst, total_ms: Date.now() - t0, found: total - misses.length, of: total };
-  if (misses.length) console.log('[directions] no product for', JSON.stringify(misses));
-  console.log('[directions] timings', JSON.stringify(timings));
-  send({ type: 'done', timings });
+  const used = new Set(); // no listing appears in two looks
+  let plan = { ...knownPlan };
+  let planSent = false;
+
+  const finish = (why) => {
+    if (ended) return;
+    timings.total_ms = Date.now() - t0;
+    if (misses.length) console.log('[directions] no product for', JSON.stringify(misses));
+    console.log('[directions] timings', JSON.stringify({ ...timings, end: why }));
+  };
+  res.on('close', () => { if (!ended) { finish('client left'); ended = true; } });
+  const watchdog = setTimeout(() => { // belt and braces: never leave the phone waiting
+    if (ended) return;
+    out({ type: 'done', timings });
+    finish('watchdog');
+    ended = true;
+    res.end();
+  }, Number(process.env.DIRECTIONS_DEADLINE_MS) || 45000);
+
+  const looks = LOOK_ROLES.map(() => ({ sent: false, started: new Set(), tasks: [], ctx: null, found: 0, count: 0 }));
+
+  const runPiece = async (i, piece) => {
+    const L = looks[i];
+    const index = L.count++; // tiles numbered in the order they start, no gaps
+    timings.of[i]++;
+    out({ type: 'piece', dir: i, ...pieceSummary(piece, index) });
+    let c = null;
+    try { c = await findBoardProduct(piece, used, misses, L.ctx); } catch (err) { console.error('[directions] search failed:', err.message); }
+    const pick = pickFor(piece, c);
+    out({ type: 'pick', dir: i, index, pick });
+    if (!c) return;
+    L.found++;
+    timings.found[i]++;
+    if (timings.first_product_ms == null) timings.first_product_ms = Date.now() - t0;
+    if (piece.shot !== 'setup') return; // sharp photo for the big tile only
+    try {
+      const found = await findListing(c.name, c.retailer);
+      const ev = { type: 'image', dir: i, index };
+      if (found.image && found.image !== c.image) ev.url = found.image;
+      if (found.link && isSearchLink(c.url)) ev.link = found.link;
+      if (ev.url || ev.link) out(ev);
+    } catch (err) { console.error('[directions] full image failed:', err.message); }
+  };
+
+  const onPartial = (i) => (input, final) => {
+    if (!input) return;
+    if (i === 0 && !planSent && input.plan && (input.look || final)) {
+      planSent = true;
+      const stated = cleanPlan(input.plan);
+      plan = { ...plan, ...stated };
+      out({ type: 'plan', plan: stated });
+    }
+    const d = input.look;
+    const L = looks[i];
+    if (!d || !d.name) return;
+    if (!L.sent && (d.pieces !== undefined || final)) {
+      L.sent = true;
+      const head = { name: bestName(d).slice(0, 60), description: String(d.description || '').slice(0, 300), palette: (d.palette || []).slice(0, 4), signature_motif: d.signature_motif || 'none' };
+      L.ctx = fitContext(plan, head);
+      if (!L.ctx.occasion) L.ctx.occasion = d.occasion || null;
+      if (timings.first_look_ms == null) timings.first_look_ms = Date.now() - t0;
+      out({ type: 'look', id: i, role: LOOK_ROLES[i].key, ...head });
+    }
+    const pieces = (d.pieces || []).slice(0, 8);
+    pieces.forEach((p, j) => {
+      const complete = final || j < (d.pieces || []).length - 1;
+      if (!complete || L.started.has(j) || !p || !(p.search_query || p.item_name)) return;
+      L.started.add(j);
+      L.tasks.push(runPiece(i, p));
+    });
+  };
+
+  // A look with too few photos gets a second round of broad, theme-led searches.
+  const BACKFILL = ['party decorations', 'cake topper', 'party tableware set', 'party backdrop'];
+  const finishLook = async (i) => {
+    const L = looks[i];
+    await Promise.all(L.tasks);
+    if (L.sent && L.found < 4) {
+      const lead = [L.ctx.theme, OCCASION_WORD(L.ctx.occasion || plan.eventType)].filter(Boolean).join(' ');
+      const extra = BACKFILL.slice(0, 4 - L.found + 1).map((item) => ({ item_name: item, bucket: 'accent_decor', shot: 'detail', search_query: `${lead} ${item}`.trim() }));
+      await Promise.all(extra.map((p) => runPiece(i, p)));
+    }
+    if (L.sent) out({ type: 'look_done', dir: i, found: L.found });
+  };
+
+  await Promise.all(LOOK_ROLES.map(async (role, i) => {
+    const others = LOOK_ROLES.filter((_, k) => k !== i).map((r) => r.key).join(' and ');
+    try {
+      await streamAgentTool({
+        system: DIRECTIONS_SYSTEM,
+        tool: lookTool(i === 0),
+        messages: [{ role: 'user', content: `What we're celebrating: ${words}${knownLines}\n\nToday is ${today}.\n\nYour job, look ${i + 1} of 3 — ${role.brief}\nThe other two looks are ${others}; yours must not share their main color or statement piece.${i === 0 ? '' : '\nLeave the plan to the other looks.'}` }],
+        max_tokens: 1800,
+        timeout: 30000, // the whole look is written well within this; tiles start long before
+        onPartial: onPartial(i),
+      });
+    } catch (err) {
+      console.error(`[directions] look ${i} failed:`, err.message);
+    }
+    await finishLook(i);
+  }));
+  clearTimeout(watchdog);
+  if (ended) return;
+  if (!send) { // nothing came back at all
+    ended = true;
+    finish('no looks');
+    return res.status(502).json({ error: 'Could not come up with looks' });
+  }
+  if (!planSent) out({ type: 'plan', plan: {} });
+  out({ type: 'done', timings });
+  finish('done');
+  ended = true;
   res.end();
 });
 
@@ -953,5 +1139,5 @@ if (require.main === module) {
   });
 }
 
-app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM };
+app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, streamAgentTool };
 module.exports = app;

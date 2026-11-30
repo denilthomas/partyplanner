@@ -691,7 +691,7 @@
   // Home: one line ("What are we celebrating?") or one tap on an occasion.
   const homeChatInput = $('#home-chat-input');
   const homeChatSend = $('#home-chat-send');
-  const OCCASIONS = ['1st birthday', "Kid's birthday", 'Baby shower', 'Retirement', 'Graduation', 'Anniversary', 'Diwali party', 'Bridal shower'];
+  const OCCASIONS = ['Birthday', 'Baby shower', 'Retirement', 'Graduation', 'Anniversary', 'Diwali party', 'Bridal shower'];
   // A full description ("golf retirement for my dad, 40 people") goes straight
   // to looks; a word or two ("birthday") gets the quick questions first.
   function sendHomeChat() {
@@ -1030,7 +1030,7 @@
   });
 
   // "Because you said": what the looks are built from; tap one to change it.
-  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'feel'], into: ['into'], feel: ['feel'], where: ['where', 'size'] };
+  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'feel', 'age'], into: ['into'], feel: ['feel'], where: ['where', 'size'] };
   function renderBecause() {
     const el = $('#because');
     if (!el) return;
@@ -1081,19 +1081,38 @@
 
   function lookTile(p, cls) {
     if (p.pending) return `<div class="look-tile ${cls} board-skel"></div>`;
+    if (p.swatch) return `<div class="look-tile look-swatch ${cls}" style="background:${escapeHtml(p.swatch)}"></div>`;
     if (!p.product) return '';
     return `<div class="look-tile ${cls}"><img src="${escapeHtml(p.product.thumbnail || '')}" alt="${escapeHtml(p.item_name)}" loading="lazy" onerror="this.style.visibility='hidden'"></div>`;
   }
 
+  const COLLAGE = 6; // 1 big + 5 small
+  const SKELETON_CARD = `
+      <div class="look-card look-loading">
+        <div class="look-name board-skel" style="height:22px;width:55%"></div>
+        <div class="look-tiles">${'<div class="look-tile board-skel"></div>'.repeat(COLLAGE - 1).replace('', '<div class="look-tile look-hero board-skel"></div>')}</div>
+      </div>`;
+
   function renderDirectionsLoading() {
     $('#directions-title').textContent = 'Finding 3 looks…';
     $('#directions-sub').textContent = 'Real products from real stores';
-    directionsList.innerHTML = [0, 1, 2].map(() => `
-      <div class="look-card look-loading">
-        <div class="look-name board-skel" style="height:22px;width:55%"></div>
-        <div class="look-tiles"><div class="look-tile look-hero board-skel"></div>
-          <div class="look-row"><div class="look-tile board-skel"></div><div class="look-tile board-skel"></div><div class="look-tile board-skel"></div></div></div>
-      </div>`).join('');
+    directionsList.innerHTML = SKELETON_CARD.repeat(3);
+  }
+
+  // The collage slots for a look: found photos first (the big one is the
+  // statement piece), then placeholders while searches run, then the look's
+  // colors if a slot never filled.
+  function collageSlots(look) {
+    const picks = (look.picks || []).filter(Boolean);
+    const found = picks.filter((p) => p.product);
+    const hero = found.find((p) => p.shot === 'setup') || found[0] || null;
+    const slots = [hero, ...found.filter((p) => p !== hero)].filter(Boolean).slice(0, COLLAGE);
+    const loading = !look.done && picks.some((p) => p.pending) || !look.done && picks.length < 6;
+    const palette = (look.palette || []).length ? look.palette : ['#eee'];
+    for (let k = 0; slots.length < COLLAGE; k++) {
+      slots.push(loading ? { pending: true } : { swatch: palette[k % palette.length] });
+    }
+    return slots;
   }
 
   const isSavedLook = (look) => (data.savedLooks || []).some((s) => s.name === look.name);
@@ -1108,8 +1127,7 @@
   }
 
   function lookCard(look, attrs) {
-    const hero = look.picks.find((p) => p.shot === 'setup' && (p.pending || p.product)) || look.picks.find((p) => p.pending || p.product);
-    const rest = look.picks.filter((p) => p !== hero && (p.pending || p.product)).slice(0, 3);
+    const [hero, ...rest] = collageSlots(look);
     const saved = isSavedLook(look);
     const card = document.createElement('div');
     card.className = 'look-card';
@@ -1139,7 +1157,7 @@
     $('#directions-sub').textContent = hasAnswers ? 'Tap the one that feels right' : (d.text ? `For: ${d.text}` : 'Tap the one that feels right');
     renderBecause();
     directionsList.innerHTML = '';
-    const fresh = d.looks.map((look, i) => ({ look, i })).filter(({ look }) => !isSavedLook(look));
+    const fresh = d.looks.map((look, i) => ({ look, i })).filter(({ look }) => !look || !isSavedLook(look));
     const saved = data.savedLooks || [];
     if (saved.length) {
       const h = document.createElement('div');
@@ -1154,7 +1172,10 @@
         directionsList.appendChild(h2);
       }
     }
-    fresh.forEach(({ look, i }) => directionsList.appendChild(lookCard(look, { look: i })));
+    fresh.forEach(({ look, i }) => {
+      if (look) return directionsList.appendChild(lookCard(look, { look: i }));
+      directionsList.insertAdjacentHTML('beforeend', SKELETON_CARD); // still being written
+    });
     const again = document.createElement('button');
     again.type = 'button';
     again.className = 'btn btn-secondary looks-again';
@@ -1186,18 +1207,31 @@
       showStageError('directions-screen', msg, () => startDirections(words, opts));
     };
 
+    const showLooks = () => {
+      data.directions = { text: words, looks };
+      if (journey.state === 'directing') journey.send('DIRECTIONS_READY');
+      if (journey.state === 'directions') renderDirections();
+    };
+
     streamNdjson('/api/directions', { text: words, plan: data.partyPlan }, (ev) => {
       if (token !== dirReq) return false; // superseded or left
       if (ev.type === 'plan') {
         applyPlanUpdate(ev.plan || {});
-      } else if (ev.type === 'directions') {
+      } else if (ev.type === 'directions') { // all three at once
         looks = (ev.directions || []).map((d) => ({
           name: d.name, description: d.description, palette: d.palette || [], signature_motif: d.signature_motif || 'none',
           picks: (d.pieces || []).map((p) => ({ item_name: p.item_name, bucket: p.bucket, shot: p.shot, pending: true })),
         }));
-        data.directions = { text: words, looks };
-        renderDirections();
-        journey.send('DIRECTIONS_READY');
+        showLooks();
+      } else if (ev.type === 'look') { // one look, as soon as it's written; the others are on their way
+        if (!looks) looks = [null, null, null];
+        looks[ev.id] = { name: ev.name, description: ev.description, palette: ev.palette || [], signature_motif: ev.signature_motif || 'none', picks: [] };
+        showLooks();
+      } else if (ev.type === 'piece' && looks && looks[ev.dir]) {
+        looks[ev.dir].picks[ev.index] = { item_name: ev.item_name, bucket: ev.bucket, shot: ev.shot, pending: true };
+      } else if (ev.type === 'look_done' && looks && looks[ev.dir]) {
+        looks[ev.dir].done = true;
+        if (journey.state === 'directions') renderDirections();
       } else if (ev.type === 'pick' && looks && looks[ev.dir] && looks[ev.dir].picks[ev.index]) {
         looks[ev.dir].picks[ev.index] = ev.pick;
         if (journey.state === 'directions') renderDirections();
@@ -1209,8 +1243,14 @@
     }).then(({ error }) => {
       if (token !== dirReq) return;
       if (!looks) return fail(error ? `Couldn't come up with looks (${error}).` : 'No looks came back — try describing it differently.');
-      looks.forEach((l) => { l.picks = l.picks.map((p) => (p.pending ? { ...p, pending: false, product: null } : p)); });
-      if (!looks.some((l) => l.picks.some((p) => p.product))) return fail('No matching products found — try describing it differently.');
+      looks.forEach((l) => {
+        if (!l) return;
+        l.done = true;
+        l.picks = l.picks.filter(Boolean).map((p) => (p.pending ? { ...p, pending: false, product: null } : p));
+      });
+      // A look with hardly any photos can't be judged; leave it out.
+      looks = looks.filter((l) => l && l.picks.filter((p) => p.product).length >= 2);
+      if (!looks.length) return fail('No matching products found — try describing it differently.');
       data.directions = { text: words, looks };
       saveData(data);
       if (journey.state === 'directions') renderDirections();
@@ -1385,7 +1425,7 @@
     clearStageError('board-screen');
     const picks = b.picks || [];
     const removed = new Set(b.removed || []);
-    const visible = picks.map((p, i) => ({ p, i })).filter(({ p, i }) => (p.pending || p.product) && !removed.has(i));
+    const visible = picks.map((p, i) => ({ p, i })).filter(({ p, i }) => p && (p.pending || p.product) && !removed.has(i));
     const ready = visible.filter(({ p }) => p.product);
     const loading = visible.length - ready.length;
     const stores = [...new Set(ready.map(({ p }) => (p.product.retailer || '').replace(/\.com$/i, '')).filter(Boolean))];
@@ -1448,6 +1488,9 @@
         data.board = board;
         renderBoard();
         journey.send('BOARD_READY');
+      } else if (ev.type === 'piece' && board) { // Claude just wrote it; searching now
+        board.picks[ev.index] = { item_name: ev.item_name, bucket: ev.bucket, shot: ev.shot, pending: true };
+        renderBoard();
       } else if (ev.type === 'pick' && board && board.picks[ev.index]) {
         board.picks[ev.index] = ev.pick;
         renderBoard();

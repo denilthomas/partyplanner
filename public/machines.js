@@ -160,17 +160,18 @@
 
   // Presets for occasion chips (the user's own words stay as the occasion).
   const OCCASION_DEFAULTS = {
-    '1st birthday': { who: 'little', age: 1 },
+    '1st birthday': { who: 'one', age: 1 }, // typed or from an older party
   };
 
   const QUESTIONS = {
     who: {
       title: "Who's it for?",
       options: [
-        { label: 'A little one (1–4)', value: 'little' },
-        { label: 'A kid (5–12)', value: 'kid' },
-        { label: 'A teen', value: 'teen' },
-        { label: 'A grown-up', value: 'adult' },
+        { label: 'Turning 1 🎂', value: 'one' },
+        { label: 'Little one (2–4)', value: 'little' },
+        { label: 'Kid (5–12)', value: 'kid' },
+        { label: 'Teen', value: 'teen' },
+        { label: 'Grown-up', value: 'adult' },
       ],
     },
     into: {
@@ -218,6 +219,7 @@
     const q = [];
     const bday = isBirthday(a);
     if (bday && !answered(a, 'who')) q.push('who');
+    // Turning 1 is about the parents' taste (and the season), not interests.
     const childish = bday && ['little', 'kid', 'teen'].includes(a.who) && a.age !== 1;
     if (childish && !answered(a, 'into')) q.push('into');
     if (!childish && !answered(a, 'feel') && !(bday && !answered(a, 'who'))) q.push('feel');
@@ -233,6 +235,7 @@
     if (key === 'star') { Object.assign(next, { star: 'done' }, value || {}); return next; }
     if (key === 'where') { Object.assign(next, value || { where: 'skip', size: 'skip' }); if (!answered(next, 'where')) next.where = 'skip'; return next; }
     next[key] = value == null ? 'skip' : value;
+    if (key === 'who' && value === 'one') next.age = 1;
     return next;
   }
 
@@ -241,7 +244,7 @@
     return { occasion: label, ...(OCCASION_DEFAULTS[label] || {}) };
   }
 
-  const WHO_WORDS = { little: 'a little one', kid: 'a kid', teen: 'a teen', adult: 'a grown-up' };
+  const WHO_WORDS = { one: 'turning 1', little: 'a little one', kid: 'a kid', teen: 'a teen', adult: 'a grown-up' };
   const real = (v) => v != null && v !== '' && v !== 'skip' && v !== 'surprise';
 
   // A plain description for the planner, built only from what was said.

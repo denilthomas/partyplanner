@@ -46,13 +46,18 @@ const LOOKS = [
 ];
 const EXTRA = pick('scorecard welcome sign', 'detail', prod('Scorecard Welcome Sign', 'Etsy', 5));
 
-// The /api/directions stream: plan details, 3 looks, then each look's products.
+// The /api/directions stream, as the server sends it: plan details, then
+// each look as soon as it's written, its pieces as they're searched, its
+// products as they're found.
 function looksStream(plan = { eventType: 'Retirement' }, looks = LOOKS) {
   return [
     { type: 'plan', plan },
-    { type: 'directions', directions: looks.map((l, id) => ({ id, name: l.name, description: l.description, palette: l.palette, signature_motif: l.signature_motif,
-      pieces: l.picks.map((p, index) => ({ index, item_name: p.item_name, bucket: p.bucket, shot: p.shot })) })) },
+    ...looks.flatMap((l, id) => [
+      { type: 'look', id, name: l.name, description: l.description, palette: l.palette, signature_motif: l.signature_motif },
+      ...l.picks.map((p, index) => ({ type: 'piece', dir: id, index, item_name: p.item_name, bucket: p.bucket, shot: p.shot })),
+    ]),
     ...looks.flatMap((l, dir) => l.picks.map((p, index) => ({ type: 'pick', dir, index, pick: p }))),
+    ...looks.map((l, dir) => ({ type: 'look_done', dir, found: l.picks.length })),
     { type: 'done', timings: {} },
   ];
 }
@@ -164,7 +169,7 @@ async function startLooks(page, occasion = 'Retirement', { typed = false } = {})
     }, occasion);
   }
   await skipQuestions(page);
-  await waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelectorAll('.look-card').length >= 3
+  await waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelectorAll('.look-card').length >= 1
     && !document.querySelector('.look-card .board-skel'));
 }
 

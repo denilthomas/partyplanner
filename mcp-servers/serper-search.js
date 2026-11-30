@@ -11,6 +11,8 @@
 
 const SERPER_API_KEY = process.env.SERPER_API_KEY || '';
 
+const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 4000;
+
 const IMAGES_ENDPOINT = 'https://google.serper.dev/images';
 const SHOPPING_ENDPOINT = 'https://google.serper.dev/shopping';
 
@@ -66,21 +68,44 @@ function isApprovedRetailer(source) {
  * Generic POST to a Serper.dev endpoint.
  * Returns parsed JSON or null on failure.
  */
+// At most a few searches in flight at once: 3 looks x 8 pieces start
+// together, and a burst can trip the search API's rate limit.
+const MAX_IN_FLIGHT = Number(process.env.SERPER_CONCURRENCY) || 10;
+let inFlight = 0;
+const waiting = [];
+async function limited(fn) {
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise((r) => waiting.push(r));
+  inFlight++;
+  try { return await fn(); } finally { inFlight--; const next = waiting.shift(); if (next) next(); }
+}
+
 async function serperPost(endpoint, body) {
+  return limited(() => serperPostNow(endpoint, body));
+}
+
+async function serperPostNow(endpoint, body) {
   if (!SERPER_API_KEY) {
     console.error('[serper] SERPER_API_KEY not set');
     return null;
   }
 
   try {
-    const res = await fetch(endpoint, {
+    // A normal search answers in about a second. The limit only cuts off a
+    // stuck call, which would otherwise freeze a whole look. One retry.
+    const attempt = () => fetch(endpoint, {
       method: 'POST',
       headers: {
         'X-API-KEY': SERPER_API_KEY,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(SERPER_TIMEOUT_MS),
     });
+    let res;
+    try { res = await attempt(); } catch (err) {
+      console.error(`[serper] ${endpoint} ${err.name === 'TimeoutError' ? 'timed out' : 'failed'}, retrying`);
+      res = await attempt();
+    }
 
     if (!res.ok) {
       console.error(`[serper] ${endpoint} returned ${res.status}`);
