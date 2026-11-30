@@ -1,0 +1,31 @@
+# Asks the live app for 3 looks and fails if it's slow or comes back thin.
+# A failed run emails the repo owner (GitHub's default notifications).
+# Each run uses the app's real Claude + search credits (~30-70 search
+# credits), so it runs weekly; use "Run workflow" for an on-demand check.
+name: Live check
+
+on:
+  schedule:
+    - cron: '17 12 * * 1' # Mondays 7:17am Eastern (12:17 UTC)
+  workflow_dispatch:
+    inputs:
+      text:
+        description: What we're celebrating
+        default: Baby shower with cherry on top theme
+
+jobs:
+  looks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: claude/explicit-state-machines # the branch Render deploys
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Ask the live app for 3 looks
+        env:
+          LIVE_URL: https://utsav-8qx5.onrender.com
+          LIVE_TEXT: ${{ github.event.inputs.text || 'Baby shower with cherry on top theme' }}
+        run: node scripts/live-check.js
