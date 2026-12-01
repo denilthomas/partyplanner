@@ -135,8 +135,9 @@
     const cur = sel.value;
     const names = [...new Set([...s.themes_planned, ...Object.keys(s.themes)])];
     sel.innerHTML = '<option value="">All themes</option>' + names.map((t) => {
-      const n = s.themes[t] ? s.themes[t][status] || 0 : 0;
-      return `<option value="${esc(t === '(gap)' ? '' : t)}">${esc(t)} (${n})</option>`;
+      const c = s.themes[t] || {};
+      const counts = [c.pending ? `${c.pending} to review` : '', c.approved ? `${c.approved} kept` : ''].filter(Boolean).join(' · ') || 'empty';
+      return `<option value="${esc(t === '(gap)' ? '' : t)}">${esc(t === '(gap)' ? 'found while making looks' : t)} (${counts})</option>`;
     }).join('');
     sel.value = cur;
     seedView(s.seed);
@@ -153,7 +154,7 @@
       const pct = j.total ? Math.round((j.done / j.total) * 100) : 0;
       $('#seed-bar i').style.width = `${pct}%`;
       $('#seed-status').textContent = `Stocking ${j.theme || '…'} · ${j.done || 0}/${j.total || '?'} searches · ${j.added || 0} new items`;
-      if (!poll) poll = setInterval(() => refreshStats().then((s) => { if (!s.seed.running) { clearInterval(poll); poll = null; load(true); } }).catch(() => {}), 4000);
+      if (!poll) poll = setInterval(() => refreshStats().then((s) => { if (!s.seed.running) { clearInterval(poll); poll = null; showTab('pending'); } }).catch(() => {}), 4000);
     } else {
       $('#seed-status').textContent = j && j.finished ? `Last run: ${j.added || 0} new items${j.error ? ` · ${j.error}` : ''}` : 'Stock: searches the chosen theme (shopping + Amazon, ~26 searches a theme) and tags what it finds.';
     }
@@ -232,13 +233,16 @@
   }
   $('#more').onclick = () => load(false);
   $('#theme').onchange = () => load(true);
-  $('#tabs').onclick = (e) => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    status = b.dataset.status;
-    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  // Stocking done: show what it found, under the theme it stocked.
+  function showTab(to) {
+    status = to;
+    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.status === to));
     load(true);
     refreshStats().catch(() => {});
+  }
+  $('#tabs').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (b) showTab(b.dataset.status);
   };
 
   $('#picks-open').onclick = () => { $('#picks').classList.remove('hidden'); $('#picks-open').classList.add('hidden'); $('#picks-text').focus(); };
