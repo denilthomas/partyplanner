@@ -47,3 +47,16 @@ test('nothing readable, nothing found: a clear reason', async () => {
   assert.equal(r.ok, false);
   assert.match(r.error, /full product link/);
 });
+
+test('a page about a different product than the link asked for is never read as it', async () => {
+  const other = '<link rel="canonical" href="https://www.amazon.com/x/dp/B0OTHER000"><span id="productTitle">Yoga leggings</span><img data-old-hires="https://x/y.jpg"><span class="a-offscreen">$32.00</span>';
+  const r = await readLink('https://www.amazon.com/Cherry-Napkins/dp/B0CHERRY01', { fetchFn: async () => new Response(other, { status: 200 }), searchProducts: async () => [{ name: 'Cherry Napkins 50ct', url: 'https://www.amazon.com/dp/B0CHERRY01', retailer: 'Amazon', image: 'https://x/n.jpg', price: 6 }] });
+  assert.equal(r.via, 'search');
+  assert.equal(r.product.title, 'Cherry Napkins 50ct');
+});
+
+test('a short Amazon link we can\'t follow: no guess, and how to fix it', async () => {
+  const r = await readLink('https://a.co/d/0fWvJMmW', { fetchFn: async () => { throw new Error('blocked'); }, searchProducts: async () => [] });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /copy the full amazon\.com link/);
+});

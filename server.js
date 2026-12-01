@@ -1330,7 +1330,14 @@ app.post('/api/admin/picks', admin, async (req, res) => {
     const batch = good.slice(k, k + 8).map((r) => r.product);
     let tagged;
     try { tagged = await tagBatch(batch, { callTool: callAgentTool, model: process.env.TAG_MODEL || 'claude-haiku-4-5' }); } catch (err) { console.error('[picks] tagging failed:', err.message); tagged = batch.map((p) => ({ p, tags: null })); }
-    const items = tagged.map(({ p, tags }) => ({
+    // Claude says it isn't party supplies (yoga pants from a misread link): leave it out, say why.
+    for (const { p, tags } of tagged) {
+      if (tags && tags.keep === false) {
+        const r = results.find((x) => x.ok && x.product === p);
+        if (r) Object.assign(r, { ok: false, link: p.link, error: `That link opened "${p.title.slice(0, 60)}", which isn't party supplies, so it wasn't added. Try the full product link.` });
+      }
+    }
+    const items = tagged.filter(({ tags }) => !(tags && tags.keep === false)).map(({ p, tags }) => ({
       ...p, ...(tags || {}),
       themes: [...new Set([...((tags && tags.themes) || []), ...(theme ? [theme.theme] : [])])],
       occasions: tags && tags.occasions && tags.occasions.length ? tags.occasions : theme ? theme.occasions : ['any'],
@@ -1344,7 +1351,7 @@ app.post('/api/admin/picks', admin, async (req, res) => {
     }
   }
   console.log(`[picks] ${saved.length} of ${links.length} links added`);
-  res.json({ added: saved.length, results: results.map((r) => (r.ok ? { ok: true, via: r.via, title: r.product.title, store: r.product.store, price: r.product.price, image: r.product.image, partial: !!r.partial } : r)), products: saved });
+  res.json({ added: saved.length, results: results.map((r) => (r.ok ? { ok: true, via: r.via, title: r.product.title, store: r.product.store, price: r.product.price, image: r.product.image, partial: !!r.partial } : { ok: false, link: r.link, error: r.error })), products: saved });
 });
 
 app.post('/api/admin/products', admin, async (req, res) => { // bulk: { ids, status }

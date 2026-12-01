@@ -32,9 +32,11 @@ before(async () => {
       const tool = body.tools[0].name;
       if (tool === 'tag_listings') {
         tagCalls.push(body);
-        const text = JSON.stringify(body.messages[0].content);
-        const n = (text.match(/\n?\d+\. /g) || []).length;
-        const listings = Array.from({ length: n }, (_, i) => ({ i, item_type: 'cupcake toppers', zones: ['dessert'], themes: ['cherries'], colors: ['red'], occasions: ['baby shower', 'birthday'], styles: ['classic'], keep: i !== 1 }));
+        const c = body.messages[0].content;
+        const text = typeof c === 'string' ? c : c.map((b) => b.text || '').join('\n');
+        const lines = text.split('\n').filter((l) => /^\d+\. /.test(l));
+        // not party supplies: yoga pants, and (for the stocking test) one favor-bag result
+        const listings = lines.map((l, i) => ({ i, item_type: 'cupcake toppers', zones: ['dessert'], themes: ['cherries'], colors: ['red'], occasions: ['baby shower', 'birthday'], styles: ['classic'], keep: !/yoga|favor bags B/i.test(l) }));
         return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 't', name: tool, input: { listings } }] }), { status: 200 });
       }
       const i = Number((body.messages[0].content.match(/look (\d) of 3/) || [])[1]) - 1;
@@ -43,6 +45,11 @@ before(async () => {
     }
     if (u.startsWith('https://www.etsy.com/listing/777')) {
       return new Response('<meta property="og:title" content="Cherry gingham banner"><meta property="og:image" content="https://i.etsystatic.com/banner.jpg"><meta property="product:price:amount" content="16.00">', { status: 200 });
+    }
+    if (u.startsWith('https://a.co/d/yoga')) { // Amazon serves the server some other product
+      const r = new Response('<link rel="canonical" href="https://www.amazon.com/CRZ-YOGA/dp/B0YOGA0000"><span id="productTitle">CRZ YOGA Womens High Rise Leggings</span><img data-old-hires="https://m.media-amazon.com/yoga.jpg"><span class="a-offscreen">$32.00</span>', { status: 200 });
+      Object.defineProperty(r, 'url', { value: 'https://www.amazon.com/CRZ-YOGA/dp/B0YOGA0000' });
+      return r;
     }
     if (u.startsWith('https://www.amazon.com/')) return new Response('<title>Robot Check</title> captcha', { status: 503 });
     if (u.startsWith('https://google.serper.dev')) {
@@ -156,6 +163,9 @@ test('review: keep one, cut one, fix tags, keep the rest in bulk', async () => {
 
 // ---------- looks ----------
 test('looks come from the catalog first; only gaps search, and their finds wait for review', async () => {
+  // nothing kept for favors: that piece is a gap
+  const kept = (await call('GET', '/api/admin/products?status=approved&limit=200')).json.products;
+  await call('POST', '/api/admin/products', { ids: kept.filter((p) => p.zones.includes('favors')).map((p) => p.id), status: 'cut' });
   serperCalls.length = 0;
   const { status, lines } = await call('POST', '/api/directions', { text: 'Baby shower with cherry on top theme' }, null);
   assert.equal(status, 200);
@@ -193,4 +203,13 @@ test('your picks: paste links, each is read (or found by search), tagged and kep
   assert.ok(json.products.some((p) => p.link === 'https://www.amazon.com/dp/B0CHERRY01' || /amazon\.com/.test(p.link)));
   assert.equal((await call('POST', '/api/admin/picks', { text: 'no links here' })).status, 400);
   assert.equal((await call('POST', '/api/admin/picks', { text }, 'wrong')).status, 401);
+});
+
+test('a link that opens something that is not party supplies is not added, and says why', async () => {
+  const { json } = await call('POST', '/api/admin/picks', { text: 'https://a.co/d/yoga123', theme: 'cherry' });
+  assert.equal(json.added, 0);
+  assert.equal(json.results[0].ok, false);
+  assert.match(json.results[0].error, /isn't party supplies/);
+  const all = (await call('GET', '/api/admin/products?status=all&limit=200')).json.products;
+  assert.ok(!all.some((p) => /yoga/i.test(p.title)));
 });
