@@ -49,6 +49,9 @@
   #login { max-width: 360px; margin: 18vh auto 0; padding: 0 16px; }
   .more { display: block; margin: 16px auto; }
   .hidden { display: none !important; }
+  .res { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .res img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; flex: none; }
+  .res .bad { color: var(--cut); }
 </style>
 </head>
 <body>
@@ -73,6 +76,16 @@
       <button class="btn keep" id="keep-all">Keep all</button>
       <button class="btn ghost" id="seed">Stock</button>
       <button class="btn ghost hidden" id="stop">Stop</button>
+    </div>
+    <div class="row"><button class="btn ghost" id="picks-open" type="button">+ Add by link</button></div>
+    <div id="picks" class="hidden" style="margin-top:8px">
+      <textarea id="picks-text" rows="4" placeholder="Paste product links (Amazon, Etsy, Target, Walmart…), one or many" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit"></textarea>
+      <div class="row">
+        <button class="btn keep" id="picks-add" type="button">Add to catalog</button>
+        <button class="btn ghost" id="picks-close" type="button">Close</button>
+      </div>
+      <div class="sub" id="picks-hint">Added as kept, under the theme chosen above (or none). Claude tags each one.</div>
+      <div id="picks-results" style="margin-top:6px"></div>
     </div>
     <div class="sub" id="seed-status" style="margin-top:6px"></div>
     <div class="bar hidden" id="seed-bar"><i></i></div>
@@ -226,6 +239,29 @@
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
     load(true);
     refreshStats().catch(() => {});
+  };
+
+  $('#picks-open').onclick = () => { $('#picks').classList.remove('hidden'); $('#picks-open').classList.add('hidden'); $('#picks-text').focus(); };
+  $('#picks-close').onclick = () => { $('#picks').classList.add('hidden'); $('#picks-open').classList.remove('hidden'); };
+  $('#picks-add').onclick = async () => {
+    const text = $('#picks-text').value;
+    if (!text.trim()) return;
+    const btn = $('#picks-add');
+    btn.disabled = true;
+    btn.textContent = 'Adding…';
+    $('#picks-results').innerHTML = '';
+    try {
+      const r = await api('/api/admin/picks', { method: 'POST', body: JSON.stringify({ text, theme: $('#theme').value || null }) });
+      $('#picks-results').innerHTML = `<div class="sub">${r.added} added</div>` + r.results.map((x) => (x.ok
+        ? `<div class="res"><img src="${esc(x.image)}" alt=""><div>${esc(x.title)}<div class="sub">${esc(x.store)}${x.price ? ` · $${Number(x.price).toFixed(2)}` : ' · price not found'}</div></div></div>`
+        : `<div class="res"><div class="bad">✕</div><div>${esc(x.error)}<div class="sub">${esc(String(x.link).slice(0, 60))}</div></div></div>`)).join('');
+      if (r.added) { $('#picks-text').value = ''; refreshStats().catch(() => {}); if (status === 'approved') load(true); }
+    } catch (err) {
+      $('#picks-results').innerHTML = `<div class="res bad">${esc(err.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Add to catalog';
+    }
   };
 
   async function start() {

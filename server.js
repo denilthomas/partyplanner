@@ -3,11 +3,12 @@ const path = require('path');
 const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
-const { searchProducts, searchKits, findListing, isSearchLink } = require('./mcp-servers/serper-search');
+const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
-const { createCatalog } = require('./lib/catalog');
-const { runSeed, SEED } = require('./lib/seed');
+const { createCatalog, productKey } = require('./lib/catalog');
+const { readLink, linksIn } = require('./lib/picks');
+const { runSeed, SEED, tagBatch } = require('./lib/seed');
 const { buildCheckoutPlan, createUCPCheckout, completeUCPCheckout } = require('./mcp-servers/ucp-checkout');
 
 const app = express();
@@ -1310,6 +1311,40 @@ app.post('/api/admin/products/:id', admin, async (req, res) => {
   const p = await catalog.update(req.params.id, changes);
   if (!p) return res.status(404).json({ error: 'No such product' });
   res.json({ product: p });
+});
+
+// Your own picks: paste links (one or many, words around them are fine).
+// Each is read, tagged by Claude, and kept: a person chose it.
+app.post('/api/admin/picks', admin, async (req, res) => {
+  const links = linksIn(req.body?.text);
+  if (!links.length) return res.status(400).json({ error: 'Paste at least one product link' });
+  const theme = SEED.themes.find((t) => t.theme === req.body?.theme) || null;
+  const read = [];
+  for (let k = 0; k < links.length; k += 4) { // a few at a time
+    read.push(...await Promise.all(links.slice(k, k + 4).map((u) => readLink(u, { searchProducts, titleOverlap }).catch((err) => ({ ok: false, link: u, error: err.message })))));
+  }
+  const good = read.filter((r) => r.ok && r.product.image);
+  const results = read.map((r) => (r.ok && !r.product.image ? { ok: false, link: r.product.link, error: 'No photo found for this listing' } : r));
+  const saved = [];
+  for (let k = 0; k < good.length; k += 8) {
+    const batch = good.slice(k, k + 8).map((r) => r.product);
+    let tagged;
+    try { tagged = await tagBatch(batch, { callTool: callAgentTool, model: process.env.TAG_MODEL || 'claude-haiku-4-5' }); } catch (err) { console.error('[picks] tagging failed:', err.message); tagged = batch.map((p) => ({ p, tags: null })); }
+    const items = tagged.map(({ p, tags }) => ({
+      ...p, ...(tags || {}),
+      themes: [...new Set([...((tags && tags.themes) || []), ...(theme ? [theme.theme] : [])])],
+      occasions: tags && tags.occasions && tags.occasions.length ? tags.occasions : theme ? theme.occasions : ['any'],
+      zones: (tags && tags.zones && tags.zones.length) ? tags.zones : ['accent'],
+      seed_theme: theme ? theme.theme : null, source: 'picked', status: 'approved', tagged: !!tags,
+    }));
+    await catalog.upsert(items);
+    for (const it of items) {
+      const p = await catalog.setStatusByKey(productKey(it), 'approved'); // already stocked? your pick keeps it
+      saved.push(p);
+    }
+  }
+  console.log(`[picks] ${saved.length} of ${links.length} links added`);
+  res.json({ added: saved.length, results: results.map((r) => (r.ok ? { ok: true, via: r.via, title: r.product.title, store: r.product.store, price: r.product.price, image: r.product.image, partial: !!r.partial } : r)), products: saved });
 });
 
 app.post('/api/admin/products', admin, async (req, res) => { // bulk: { ids, status }

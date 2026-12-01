@@ -41,6 +41,10 @@ before(async () => {
       const input = i === 0 ? { plan: { eventType: 'Baby shower', themePreference: 'cherry on top' }, look: LOOKS[0] } : { look: LOOKS[i] };
       return new Response(JSON.stringify({ content: [{ type: 'tool_use', id: 't', name: tool, input }] }), { status: 200 });
     }
+    if (u.startsWith('https://www.etsy.com/listing/777')) {
+      return new Response('<meta property="og:title" content="Cherry gingham banner"><meta property="og:image" content="https://i.etsystatic.com/banner.jpg"><meta property="product:price:amount" content="16.00">', { status: 200 });
+    }
+    if (u.startsWith('https://www.amazon.com/')) return new Response('<title>Robot Check</title> captcha', { status: 503 });
     if (u.startsWith('https://google.serper.dev')) {
       const q = JSON.parse(init.body).q;
       serperCalls.push(q);
@@ -174,4 +178,19 @@ test('looks come from the catalog first; only gaps search, and their finds wait 
 test('no theme word, no catalog guess: the catalog is skipped', async () => {
   const { catalogPick } = app._board;
   assert.equal(await catalogPick({ item_name: 'plates', zone: 'tabletop' }, {}), null);
+});
+
+test('your picks: paste links, each is read (or found by search), tagged and kept under the theme', async () => {
+  const text = 'love these https://www.etsy.com/listing/777/cherry-banner and https://www.amazon.com/Cherry-Napkins/dp/B0CHERRY01/ref=x and https://www.amazon.com/s?k=nothing';
+  const { status, json } = await call('POST', '/api/admin/picks', { text, theme: 'cherry' });
+  assert.equal(status, 200);
+  assert.equal(json.added, 2);
+  const [etsy, amazon, bad] = json.results;
+  assert.deepEqual([etsy.ok, etsy.via, etsy.title, etsy.price], [true, 'page', 'Cherry gingham banner', 16]);
+  assert.deepEqual([amazon.ok, amazon.via, amazon.store], [true, 'search', 'Amazon'], 'Amazon blocked the page; search found it');
+  assert.equal(bad.ok, false);
+  assert.ok(json.products.every((p) => p.status === 'approved' && p.source === 'picked' && p.seed_theme === 'cherry' && p.themes.includes('cherry')));
+  assert.ok(json.products.some((p) => p.link === 'https://www.amazon.com/dp/B0CHERRY01' || /amazon\.com/.test(p.link)));
+  assert.equal((await call('POST', '/api/admin/picks', { text: 'no links here' })).status, 400);
+  assert.equal((await call('POST', '/api/admin/picks', { text }, 'wrong')).status, 401);
 });
