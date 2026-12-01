@@ -3,7 +3,7 @@ const path = require('path');
 const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
-const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap } = require('./mcp-servers/serper-search');
+const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
 const { createCatalog, productKey } = require('./lib/catalog');
@@ -1321,7 +1321,7 @@ app.post('/api/admin/picks', admin, async (req, res) => {
   const theme = SEED.themes.find((t) => t.theme === req.body?.theme) || null;
   const read = [];
   for (let k = 0; k < links.length; k += 4) { // a few at a time
-    read.push(...await Promise.all(links.slice(k, k + 4).map((u) => readLink(u, { searchProducts, titleOverlap }).catch((err) => ({ ok: false, link: u, error: err.message })))));
+    read.push(...await Promise.all(links.slice(k, k + 4).map((u) => readLink(u, { searchProducts, titleOverlap, lookupAsin }).catch((err) => ({ ok: false, link: u, error: err.message })))));
   }
   const good = read.filter((r) => r.ok && r.product.image);
   const results = read.map((r) => (r.ok && !r.product.image ? { ok: false, link: r.product.link, error: 'No photo found for this listing' } : r));

@@ -60,3 +60,17 @@ test('a short Amazon link we can\'t follow: no guess, and how to fix it', async 
   assert.equal(r.ok, false);
   assert.match(r.error, /copy the full amazon\.com link/);
 });
+
+test('a bare /dp/ link Amazon won\'t show us: looked up by its product code, then matched in shopping', async () => {
+  const blocked = async () => new Response('<title>Robot Check</title>captcha', { status: 503 });
+  const lookupAsin = async (asin) => (asin === 'B0GFYT8LY5' ? { title: 'Cherry Cupcake Toppers 24 Pcs Red Gingham', image: 'https://m.media-amazon.com/c.jpg', price: 0 } : null);
+  const searchProducts = async (q) => (/Cherry Cupcake Toppers/.test(q) ? [{ name: 'Cherry Cupcake Toppers 24 Pcs Red Gingham', url: 'https://www.amazon.com/dp/B0GFYT8LY5', retailer: 'Amazon', image: 'https://x/c.jpg', price: 7.99 }] : []);
+  const long = 'https://www.amazon.com/dp/B0GFYT8LY5?lv=shuf&rsd=VN70&social_share=cm_sw_r&ref_=x&plpRedirect=mhFallback';
+  const r = await readLink(long, { fetchFn: blocked, searchProducts, lookupAsin });
+  assert.equal(r.ok, true);
+  assert.equal(r.product.link, 'https://www.amazon.com/dp/B0GFYT8LY5');
+  assert.equal(r.product.price, 7.99);
+  // shopping can't find it: Google's photo and title of that exact code still work
+  const r2 = await readLink(long, { fetchFn: blocked, searchProducts: async () => [], lookupAsin });
+  assert.deepEqual([r2.ok, r2.via, r2.product.title, r2.partial], [true, 'lookup', 'Cherry Cupcake Toppers 24 Pcs Red Gingham', true]);
+});

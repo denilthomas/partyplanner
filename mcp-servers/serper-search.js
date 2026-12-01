@@ -15,6 +15,7 @@ const SERPER_TIMEOUT_MS = Number(process.env.SERPER_TIMEOUT_MS) || 10000; // sho
 
 const IMAGES_ENDPOINT = 'https://google.serper.dev/images';
 const SHOPPING_ENDPOINT = 'https://google.serper.dev/shopping';
+const WEB_ENDPOINT = 'https://google.serper.dev/search';
 
 const APPROVED_RETAILERS = [
   'amazon', 'walmart', 'target', 'etsy', 'michaels',
@@ -311,4 +312,20 @@ function isSearchLink(url) {
   return Object.values(STORE_SEARCH).some(b => String(url).startsWith(b)) || String(url).startsWith('https://www.google.com/search');
 }
 
-module.exports = { searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };
+// What Google knows about an exact Amazon product code: its listing title
+// and a photo, so a pasted link can be read when Amazon won't show us the page.
+async function lookupAsin(asin) {
+  const [web, img] = await Promise.all([
+    serperPost(WEB_ENDPOINT, { q: `amazon.com ${asin}`, num: 10 }),
+    serperPost(IMAGES_ENDPOINT, { q: `amazon ${asin}`, num: 10 }),
+  ]);
+  const onAmazon = (u) => /amazon\./i.test(String(u || '')) && String(u).toUpperCase().includes(asin.toUpperCase());
+  const hit = ((web && web.organic) || []).find((r) => onAmazon(r.link));
+  const pic = ((img && img.images) || []).find((r) => onAmazon(r.link) || onAmazon(r.imageUrl)) || null;
+  if (!hit && !pic) return null;
+  const title = String((hit && hit.title) || (pic && pic.title) || '').replace(/^Amazon\.com\s*:\s*/i, '').replace(/\s*:\s*[^:]+$/, (m) => (m.length < 40 ? '' : m)).trim();
+  const price = hit && hit.price ? parseFloat(String(hit.price).replace(/[^0-9.]/g, '')) || 0 : 0;
+  return { title, image: pic ? pic.imageUrl : '', price };
+}
+
+module.exports = { lookupAsin, searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };
