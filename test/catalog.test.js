@@ -55,6 +55,13 @@ before(async () => {
     if (u.startsWith('https://google.serper.dev')) {
       const q = JSON.parse(init.body).q;
       serperCalls.push(q);
+      if (u.includes('/images') && /site:amazon\.com/.test(q)) {
+        const base = q.replace(' site:amazon.com', '');
+        return new Response(JSON.stringify({ images: [
+          { title: `Amazon.com : ${base} Amazon pick : Toys & Games`, imageUrl: 'https://m.media-amazon.com/a.jpg', link: `https://www.amazon.com/${encodeURIComponent(base)}/dp/B0${String(base.length).padStart(8, '0')}` },
+          { title: 'Not a product page', imageUrl: 'https://x/y.jpg', link: 'https://www.amazon.com/s?k=x' },
+        ] }), { status: 200 });
+      }
       if (u.includes('/images')) return new Response(JSON.stringify({ images: [] }), { status: 200 });
       return new Response(JSON.stringify({ shopping: [
         { title: `${q} A`, price: '$9.00', source: 'Etsy', link: `https://www.etsy.com/listing/${encodeURIComponent(q)}-a`, imageUrl: 'https://img/a.jpg' },
@@ -147,6 +154,10 @@ test('stocking a theme: searches each party zone, tags with Claude, drops non-pa
   const { json } = await call('GET', '/api/admin/products?status=pending&theme=cherry');
   assert.equal(json.products.length, job.added);
   assert.ok(json.products.every((p) => p.tagged && p.themes.includes('cherry') && p.status === 'pending'));
+  const amazon = json.products.filter((p) => p.store === 'Amazon' && /^https:\/\/www\.amazon\.com\/dp\/B0/.test(p.link));
+  assert.ok(amazon.length >= 10, 'Amazon items found through image search, one per stocking search');
+  assert.ok(amazon.some((p) => p.title === 'cherry cupcake stand Amazon pick'), 'the "Amazon.com :" prefix and category suffix are trimmed');
+  assert.ok(serperCalls.includes('cherry cupcake stand site:amazon.com'));
 });
 
 test('review: keep one, cut one, fix tags, keep the rest in bulk', async () => {

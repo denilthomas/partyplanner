@@ -155,12 +155,12 @@
       $('#seed-status').textContent = `Stocking ${j.theme || '…'} · ${j.done || 0}/${j.total || '?'} searches · ${j.added || 0} new items`;
       if (!poll) poll = setInterval(() => refreshStats().then((s) => { if (!s.seed.running) { clearInterval(poll); poll = null; load(true); } }).catch(() => {}), 4000);
     } else {
-      $('#seed-status').textContent = j && j.finished ? `Last run: ${j.added || 0} new items${j.error ? ` · ${j.error}` : ''}` : 'Stock: searches the chosen theme (or all, ~350 searches) and tags what it finds.';
+      $('#seed-status').textContent = j && j.finished ? `Last run: ${j.added || 0} new items${j.error ? ` · ${j.error}` : ''}` : 'Stock: searches the chosen theme (shopping + Amazon, ~26 searches a theme) and tags what it finds.';
     }
   }
   $('#seed').onclick = async () => {
     const theme = $('#theme').value;
-    const what = theme ? `the "${theme}" theme` : 'all themes (about 350 searches)';
+    const what = theme ? `the "${theme}" theme (about 26 searches)` : 'all themes (about 570 searches)';
     if (!confirm(`Stock ${what}? It runs in the background.`)) return;
     const r = await api('/api/admin/seed', { method: 'POST', body: JSON.stringify(theme ? { themes: [theme] } : {}) });
     seedView(r.seed);
@@ -177,7 +177,7 @@
       <div class="ph"><img src="${esc(p.image)}" alt="" loading="lazy">${warn}<a href="${esc(p.link)}" target="_blank" rel="noopener" aria-label="Open listing"></a></div>
       <div class="body">
         <div class="title">${esc(p.title)}</div>
-        <div class="meta">${esc(p.store)} · $${Number(p.price).toFixed(2)}${p.item_type ? ` · ${esc(p.item_type)}` : ''}</div>
+        <div class="meta">${esc(p.store)} · ${Number(p.price) ? `$${Number(p.price).toFixed(2)}` : 'see price'}${p.item_type ? ` · ${esc(p.item_type)}` : ''}</div>
         <div class="chips">${chips}</div>
         <button class="edit" type="button">Edit tags</button>
         <div class="editor">

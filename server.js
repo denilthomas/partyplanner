@@ -3,7 +3,7 @@ const path = require('path');
 const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
-const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin } = require('./mcp-servers/serper-search');
+const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin, searchAmazonImages } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
 const { createCatalog, productKey } = require('./lib/catalog');
@@ -1292,7 +1292,7 @@ app.post('/api/admin/seed', admin, (req, res) => {
   if (seedJob.running) return res.status(409).json({ error: 'A seed run is already going', seed: seedJob });
   const themes = Array.isArray(req.body?.themes) ? req.body.themes : null;
   Object.assign(seedJob, { running: true, stop: false, started: new Date().toISOString(), finished: null, error: null, themes: themes || 'all' });
-  runSeed({ catalog, searchProducts, callTool: callAgentTool, model: process.env.TAG_MODEL || 'claude-haiku-4-5', themes, job: seedJob })
+  runSeed({ catalog, searchProducts, searchAmazonImages, callTool: callAgentTool, model: process.env.TAG_MODEL || 'claude-haiku-4-5', themes, job: seedJob })
     .catch((err) => { seedJob.error = err.message; console.error('[seed] failed:', err.message); })
     .finally(() => { seedJob.running = false; seedJob.finished = new Date().toISOString(); });
   res.json({ ok: true, seed: seedJob });

@@ -788,7 +788,7 @@
         <div class="cart-main">
           <div class="cart-name">${escapeHtml(line.item_name)}</div>
           <div class="cart-title">${escapeHtml(line.product.title || '')}</div>
-          <div class="cart-price-row"><span class="cart-unit">${formatCurrency(line.product.price || 0)}</span>
+          <div class="cart-price-row"><span class="cart-unit">${line.product.price ? formatCurrency(line.product.price) : 'See price'}</span>
             <span class="cart-line-total">${formatCurrency(M.lineTotal(line))}</span></div>
           <div class="cart-controls">
             <div class="pp-stepper cart-stepper">
@@ -1396,7 +1396,7 @@
     tile.innerHTML = `
       <a class="board-img"${/^https?:\/\//i.test(prod.link || '') ? ` href="${escapeHtml(prod.link)}" target="_blank" rel="noopener"` : ''}>
         <img src="${escapeHtml(prod.thumbnail || '')}" alt="${escapeHtml(prod.title || p.item_name)}" loading="lazy">
-        <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${formatCurrency(prod.price || 0)}</span>
+        <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${prod.price ? formatCurrency(prod.price) : 'See price'}</span>
       </a>
       <div class="board-caption">${escapeHtml(prod.title || p.item_name)}</div>
       <button class="board-remove" aria-label="Remove from board">✕</button>

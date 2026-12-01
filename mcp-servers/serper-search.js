@@ -19,7 +19,7 @@ const WEB_ENDPOINT = 'https://google.serper.dev/search';
 
 const APPROVED_RETAILERS = [
   'amazon', 'walmart', 'target', 'etsy', 'michaels',
-  'hobby lobby', 'ace hardware', 'home depot',
+  'hobby lobby', 'ace hardware', 'home depot', 'party city', 'oriental trading',
 ];
 
 // ---------------------------------------------------------------------------
@@ -29,6 +29,7 @@ const APPROVED_RETAILERS = [
 const RETAILER_NAMES = {
   amazon: 'Amazon', walmart: 'Walmart', target: 'Target', etsy: 'Etsy', michaels: 'Michaels',
   'hobby lobby': 'Hobby Lobby', 'ace hardware': 'Ace Hardware', 'home depot': 'Home Depot',
+  'party city': 'Party City', 'oriental trading': 'Oriental Trading',
 };
 
 // "Etsy - PopFestCo", "Amazon.com - Seller" → "Etsy", "Amazon"
@@ -312,6 +313,25 @@ function isSearchLink(url) {
   return Object.values(STORE_SEARCH).some(b => String(url).startsWith(b)) || String(url).startsWith('https://www.google.com/search');
 }
 
+// Amazon products for a search, via Google Images (Amazon no longer shows up
+// much in Google Shopping): photo, title and product code; price usually
+// isn't given, so it's 0 until the shopper opens the listing.
+async function searchAmazonImages(query, max = 10) {
+  const data = await serperPost(IMAGES_ENDPOINT, { q: `${query} site:amazon.com`, num: 20 });
+  const seen = new Set();
+  const out = [];
+  for (const r of (data && data.images) || []) {
+    const asin = (String(r.link || '').match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i) || [])[1];
+    if (!asin || seen.has(asin) || !r.imageUrl) continue;
+    seen.add(asin);
+    const name = String(r.title || '').replace(/^Amazon\.com\s*:\s*/i, '').replace(/\s*:\s*(Toys & Games|Home & Kitchen|Health & Household|Office Products|Arts, Crafts & Sewing|Grocery.*|Clothing.*)$/i, '').trim();
+    if (!name) continue;
+    out.push({ name, url: `https://www.amazon.com/dp/${asin.toUpperCase()}`, image: r.imageUrl, price: 0, retailer: 'Amazon', rating: null });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 // What Google knows about an exact Amazon product code: its listing title
 // and a photo, so a pasted link can be read when Amazon won't show us the page.
 async function lookupAsin(asin) {
@@ -328,4 +348,4 @@ async function lookupAsin(asin) {
   return { title, image: pic ? pic.imageUrl : '', price };
 }
 
-module.exports = { lookupAsin, searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };
+module.exports = { searchAmazonImages, lookupAsin, searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };
