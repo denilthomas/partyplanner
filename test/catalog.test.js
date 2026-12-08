@@ -224,3 +224,23 @@ test('a link that opens something that is not party supplies is not added, and s
   const all = (await call('GET', '/api/admin/products?status=all&limit=200')).json.products;
   assert.ok(!all.some((p) => /yoga/i.test(p.title)));
 });
+
+test('characters: a Spider-Man party never gets Batman; old items gain their character', async () => {
+  const { memoryCatalog } = require('../lib/catalog');
+  const c = memoryCatalog();
+  await c.init();
+  await c.upsert([
+    { store: 'Amazon', title: 'Spiderman balloon arch kit', link: 'https://amazon.com/dp/S1', image: 'i', zones: ['statement'], themes: ['superheroes'], licensed: true, status: 'approved' },
+    { store: 'Amazon', title: 'Batman balloon arch kit', link: 'https://amazon.com/dp/B1', image: 'i', zones: ['statement'], themes: ['superheroes', 'batman'], licensed: true, status: 'approved' },
+    { store: 'Walmart', title: 'Bat logo balloons', link: 'https://walmart.com/ip/B2', image: 'i', zones: ['statement'], themes: ['superheroes', 'Batman'], licensed: false, status: 'approved' },
+    { store: 'Etsy', title: 'Red comic burst balloon garland', link: 'https://etsy.com/listing/G1', image: 'i', zones: ['statement'], themes: ['superheroes', 'comic'], status: 'approved' },
+  ]);
+  const app = require('../server.js');
+  await app._retagCharacters(c);
+  const want = { zone: 'statement', themes: ['superhero', 'Spider-Man'], licensed: true, character: 'Spider-Man', limit: 10 };
+  const titles = (await c.find(want)).map((p) => p.title);
+  assert.deepEqual(titles.sort(), ['Red comic burst balloon garland', 'Spiderman balloon arch kit'], 'Spider-Man or unbranded only');
+  const bat = (await c.find({ ...want, themes: ['superhero', 'batman'], character: 'batman' })).map((p) => p.title);
+  assert.ok(!bat.includes('Spiderman balloon arch kit') && bat.includes('Batman balloon arch kit'));
+  assert.equal((await c.list({ status: null, theme: 'spider-man' })).length, 1, 'shows under Spider-Man on the review page');
+});

@@ -6,6 +6,7 @@ const themeStore = require('./mcp-servers/theme-store');
 const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin, searchAmazonImages } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
+const { characterOf, charactersIn } = require('./lib/characters');
 const { createCatalog, productKey } = require('./lib/catalog');
 const { readLink, linksIn } = require('./lib/picks');
 const { runSeed, SEED, tagBatch } = require('./lib/seed');
@@ -784,7 +785,7 @@ async function catalogPick(piece, ctx = {}, usedKeys = new Set()) {
     const found = await catalog.find({
       zone: zoneOf(piece), themes, occasion: ctx.occasion, item: piece.item_name,
       colors: (ctx.palette || []).map(colorWord).filter(Boolean), styles: STYLE_OF_ROLE[ctx.role] || [],
-      licensed: !!piece.licensed, exclude: usedKeys, limit: 8,
+      licensed: !!piece.licensed, character: characterOf(ctx.licensed), exclude: usedKeys, limit: 8,
     });
     // pieces look up in parallel: check and claim with no await between
     const p = found.find((x) => !usedKeys.has(x.key));
@@ -802,8 +803,8 @@ function saveGap(piece, c, ctx = {}) {
   if (!c || c.fromCatalog) return;
   ready().then(() => catalog.upsert([{
     store: c.retailer, title: c.name, price: c.price, link: c.url, image: c.image,
-    item_type: piece.item_name, zones: [zoneOf(piece)], themes: [ctx.theme].filter(Boolean),
-    occasions: ctx.occasion ? [ctx.occasion] : ['any'], personalized: !!piece.personalized, licensed: !!piece.licensed,
+    item_type: piece.item_name, zones: [zoneOf(piece)], themes: [ctx.theme, ...charactersIn(c.name)].filter(Boolean),
+    occasions: ctx.occasion ? [ctx.occasion] : ['any'], personalized: !!piece.personalized, licensed: !!piece.licensed || charactersIn(c.name).length > 0,
     status: 'pending', source: 'gap', tagged: false,
   }])).catch((err) => console.error('[catalog] could not save gap find:', err.message));
 }
@@ -1272,7 +1273,29 @@ app.post('/api/directions', async (req, res) => {
 // ══════════════════════════════════════
 const catalog = createCatalog();
 let catalogReady = null;
-const ready = () => (catalogReady = catalogReady || catalog.init().catch((err) => { catalogReady = null; throw err; }));
+const ready = () => (catalogReady = catalogReady || catalog.init()
+  .then(() => { retagCharacters(catalog).catch((err) => console.error('[catalog] character retag failed:', err.message)); })
+  .catch((err) => { catalogReady = null; throw err; }));
+
+// Items stocked before characters had their own themes: a "Spider-Man
+// balloon arch" gains the spider-man theme. Safe to run on every start.
+async function retagCharacters(cat) {
+  let changed = 0;
+  for (let offset = 0; ; offset += 200) {
+    const rows = await cat.list({ status: null, limit: 200, offset });
+    for (const p of rows) {
+      const named = charactersIn(p.title);
+      const missing = named.filter((n) => !p.themes.includes(n));
+      // a generic stocking search tagged it superhero; one named elsewhere keeps its own name only
+      if (!missing.length && !(named.length && !p.licensed)) continue;
+      await cat.update(p.id, { themes: [...p.themes, ...missing], licensed: true });
+      changed++;
+    }
+    if (rows.length < 200) break;
+  }
+  if (changed) console.log(`[catalog] tagged ${changed} items with their character`);
+  return changed;
+}
 const seedJob = { running: false };
 
 function admin(req, res, next) {
@@ -1368,6 +1391,7 @@ if (require.main === module) {
 }
 
 app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool, catalogPick, colorWord };
+app._retagCharacters = retagCharacters;
 app._catalog = catalog;
 app._seedJob = seedJob;
 module.exports = app;

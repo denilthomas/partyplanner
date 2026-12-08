@@ -216,7 +216,7 @@
   const WHICH = {
     Superheroes: {
       title: 'Any superhero in particular?',
-      options: ['Spider-Man', 'Batman', 'Superman', 'Wonder Woman', 'Captain America', 'Hulk', 'Iron Man', 'Black Panther']
+      options: ['Spider-Man', 'Batman', 'Avengers', 'Iron Man', 'Captain America', 'Wonder Woman', 'Hulk', 'Transformers', 'Superman', 'Black Panther']
         .map((l) => ({ label: l, value: l }))
         .concat([{ label: 'A mix of heroes', value: 'mix' }, { label: 'Our own hero, no characters', value: 'own' }]),
       free: 'Someone else…',
