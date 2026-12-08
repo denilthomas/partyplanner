@@ -1090,7 +1090,7 @@
   const SKELETON_CARD = `
       <div class="look-card look-loading">
         <div class="look-name board-skel" style="height:22px;width:55%"></div>
-        <div class="look-tiles">${'<div class="look-tile board-skel"></div>'.repeat(COLLAGE - 1).replace('', '<div class="look-tile look-hero board-skel"></div>')}</div>
+        <div class="look-tiles">${Array.from({ length: COLLAGE }, (_, k) => `<div class="look-tile${k ? '' : ' look-hero'} b${k + 1} board-skel"></div>`).join('')}</div>
       </div>`;
 
   function renderDirectionsLoading() {
@@ -1156,8 +1156,8 @@
       ${role ? `<div class="look-role">${escapeHtml(role)}</div>` : ''}
       <div class="look-desc">${escapeHtml(look.description || '')}</div>
       <div class="look-tiles">
-        ${hero ? lookTile(hero, 'look-hero') : ''}
-        <div class="look-row">${rest.map((p) => lookTile(p, '')).join('')}</div>
+        ${hero ? lookTile(hero, 'look-hero b1') : ''}
+        <div class="look-row">${rest.map((p, k) => lookTile(p, `b${k + 2}`)).join('')}</div>
         ${heroLabel ? `<div class="look-hero-label">${escapeHtml(heroLabel)}</div>` : ''}
       </div>
       <div class="look-foot"><span class="look-sum">${escapeHtml(summary)}</span><span class="look-cta">See the list →</span></div>`;

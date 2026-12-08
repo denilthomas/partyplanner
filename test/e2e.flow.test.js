@@ -317,9 +317,9 @@ test('each look is a 6-photo collage: shows as soon as written, fills in, never 
   assert.equal(cards[0].heroAlt, 'emerald balloon garland kit', 'the statement piece is the big photo');
   assert.deepEqual([cards[1].photos, cards[1].swatches], [2, 4], 'slots that never filled show the look\'s colors');
   assert.ok(cards.every((c) => c.skeletons === 0), 'no loading boxes once done');
-  // the hero is 2x2 in a 3-column grid
+  // bento: the hero spans 2 columns and both top rows; .b3 is a single small tile
   const g = await page.$eval('#directions-list .look-card .look-hero', (el) => {
-    const r = el.getBoundingClientRect(), small = el.parentElement.querySelectorAll('.look-tile')[1].getBoundingClientRect();
+    const r = el.getBoundingClientRect(), small = el.parentElement.querySelector('.look-tile.b3').getBoundingClientRect();
     return { w: r.width / small.width, h: r.height / small.height };
   });
   assert.ok(g.w > 1.9 && g.h > 1.9, JSON.stringify(g));
