@@ -1126,8 +1126,24 @@
     renderDirections();
   }
 
+  // What makes each look different, in plain words (set by the look's job).
+  const ROLE_LABEL = {
+    classic: 'Balloons · the full theme', twist: 'New colors · no balloons', minimal: 'Simple · fewer, bigger pieces',
+    all_in: 'Full theme · characters everywhere', bold: 'Bright colors · a few characters', play: 'Games & activities',
+  };
+  // "8 items · about $120" once prices are in; tells people the photos are things to buy.
+  function lookSummary(look) {
+    const found = (look.picks || []).filter((p) => p && p.product);
+    if (!found.length) return look.done ? '' : 'Finding real items you can buy…';
+    const total = found.reduce((s, p) => s + (Number(p.product.price) || 0), 0);
+    return `${found.length} items you can buy${total ? ` · about ${formatCurrency(Math.round(total))}` : ''}`;
+  }
+
   function lookCard(look, attrs) {
     const [hero, ...rest] = collageSlots(look);
+    const role = ROLE_LABEL[look.role] || '';
+    const summary = lookSummary(look);
+    const heroLabel = hero && hero.product ? `${hero.item_name || ''}${hero.product.price ? ` · ${formatCurrency(hero.product.price)}` : ''}` : '';
     const saved = isSavedLook(look);
     const card = document.createElement('div');
     card.className = 'look-card';
@@ -1137,11 +1153,14 @@
     card.innerHTML = `
       <div class="look-head"><span class="look-name">${escapeHtml(look.name)}</span>
         <button type="button" class="heart${saved ? ' on' : ''}" aria-pressed="${saved}" aria-label="${saved ? 'Saved' : 'Save this look'}">${saved ? '♥' : '♡'}</button></div>
+      ${role ? `<div class="look-role">${escapeHtml(role)}</div>` : ''}
       <div class="look-desc">${escapeHtml(look.description || '')}</div>
       <div class="look-tiles">
         ${hero ? lookTile(hero, 'look-hero') : ''}
         <div class="look-row">${rest.map((p) => lookTile(p, '')).join('')}</div>
-      </div>`;
+        ${heroLabel ? `<div class="look-hero-label">${escapeHtml(heroLabel)}</div>` : ''}
+      </div>
+      <div class="look-foot"><span class="look-sum">${escapeHtml(summary)}</span><span class="look-cta">See the list →</span></div>`;
     card.querySelector('.heart').addEventListener('click', (e) => { e.stopPropagation(); toggleSavedLook(look); });
     card.addEventListener('click', () => pickLook(look));
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter') pickLook(look); });
@@ -1152,9 +1171,9 @@
     const d = data.directions;
     if (!d || !d.looks) return;
     clearStageError('directions-screen');
-    $('#directions-title').textContent = 'Pick a look';
+    $('#directions-title').textContent = 'Your party, 3 ways';
     const hasAnswers = M.answerChips(data.answers || {}).length > 0;
-    $('#directions-sub').textContent = hasAnswers ? 'Tap the one that feels right' : (d.text ? `For: ${d.text}` : 'Tap the one that feels right');
+    $('#directions-sub').textContent = !hasAnswers && d.text ? `For: ${d.text}` : 'Each one is a different style';
     renderBecause();
     directionsList.innerHTML = '';
     const fresh = d.looks.map((look, i) => ({ look, i })).filter(({ look }) => !look || !isSavedLook(look));
@@ -1208,7 +1227,7 @@
     const fail = (msg) => {
       if (journey.state === 'directing') journey.send('FAILED');
       directionsList.innerHTML = '';
-      $('#directions-title').textContent = 'Pick a look';
+      $('#directions-title').textContent = 'Your party, 3 ways';
       $('#directions-sub').textContent = '';
       showStageError('directions-screen', msg, () => startDirections(words, opts));
     };
@@ -1231,7 +1250,7 @@
         showLooks();
       } else if (ev.type === 'look') { // one look, as soon as it's written; the others are on their way
         if (!looks) looks = [null, null, null];
-        looks[ev.id] = { name: ev.name, description: ev.description, palette: ev.palette || [], signature_motif: ev.signature_motif || 'none', picks: [] };
+        looks[ev.id] = { name: ev.name, description: ev.description, palette: ev.palette || [], signature_motif: ev.signature_motif || 'none', role: ev.role || null, picks: [] };
         showLooks();
       } else if (ev.type === 'piece' && looks && looks[ev.dir]) {
         looks[ev.dir].picks[ev.index] = { item_name: ev.item_name, bucket: ev.bucket, shot: ev.shot, pending: true };

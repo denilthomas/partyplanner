@@ -53,7 +53,7 @@ function looksStream(plan = { eventType: 'Retirement' }, looks = LOOKS) {
   return [
     { type: 'plan', plan },
     ...looks.flatMap((l, id) => [
-      { type: 'look', id, name: l.name, description: l.description, palette: l.palette, signature_motif: l.signature_motif },
+      { type: 'look', id, name: l.name, description: l.description, palette: l.palette, signature_motif: l.signature_motif, role: ['classic', 'twist', 'minimal'][id] },
       ...l.picks.map((p, index) => ({ type: 'piece', dir: id, index, item_name: p.item_name, bucket: p.bucket, shot: p.shot })),
     ]),
     ...looks.flatMap((l, dir) => l.picks.map((p, index) => ({ type: 'pick', dir, index, pick: p }))),

@@ -3422,3 +3422,12 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .because-chip.fixed { background: var(--surface-2); cursor: default; }
 
 .looks-missing { text-align: center; color: var(--text-secondary, #6b6b6b); font-size: 0.9rem; margin: 4px 0 -4px; }
+
+/* Looks: say what the pictures are */
+.looks-intro { margin: 0 0 12px; font-size: 0.9rem; color: var(--text-light); line-height: 1.4; }
+.look-role { display: inline-block; margin: 4px 0 2px; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); font-size: 0.78rem; font-weight: 600; }
+.look-tiles { position: relative; }
+.look-hero-label { position: absolute; left: 8px; top: 8px; max-width: 58%; padding: 3px 8px; border-radius: 8px; background: rgba(0,0,0,.62); color: #fff; font-size: 0.72rem; line-height: 1.25; pointer-events: none; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.look-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.82rem; }
+.look-sum { color: var(--text-light); }
+.look-cta { font-weight: 600; white-space: nowrap; }
