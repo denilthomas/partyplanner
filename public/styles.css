@@ -3453,3 +3453,22 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .theme-label { padding: 0 10px 10px; font-weight: 600; font-size: 0.92rem; }
 
 .fresh-tag { color: var(--accent, #b4562c); font-weight: 600; }
+
+/* Real parties from blogs */
+.inspo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.inspo-card { display: flex; flex-direction: column; gap: 4px; padding: 0 0 10px; border: 1px solid var(--border, #e6e2da); border-radius: 16px; background: var(--surface, #fff); overflow: hidden; text-align: left; cursor: pointer; font: inherit; }
+.inspo-photo { display: block; aspect-ratio: 4 / 5; background: var(--surface-2); }
+.inspo-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.inspo-title { padding: 4px 10px 0; font-weight: 600; font-size: 0.88rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.inspo-credit { padding: 0 10px; font-size: 0.75rem; color: var(--text-light); }
+.inspo-sheet { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+.inspo-sheet-card { position: relative; width: 100%; max-width: 520px; max-height: 92vh; overflow: auto; background: var(--surface, #fff); border-radius: 20px 20px 0 0; }
+.inspo-sheet-card > img { width: 100%; max-height: 56vh; object-fit: cover; display: block; }
+.inspo-sheet-body { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px 22px; }
+.inspo-sheet-body .inspo-title, .inspo-sheet-body .inspo-credit { padding: 0; }
+.inspo-sheet-body .inspo-title { font-size: 1.05rem; -webkit-line-clamp: 3; }
+.inspo-get { margin-top: 8px; width: 100%; }
+.inspo-note { font-size: 0.8rem; color: var(--text-light); text-align: center; }
+.inspo-read { margin-top: 6px; text-align: center; font-size: 0.85rem; color: var(--text-light); }
+.inspo-close { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 16px; cursor: pointer; }
+.inspo-from { display: block; margin-top: 4px; font-size: 0.8rem; color: var(--text-light); }

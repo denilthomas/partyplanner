@@ -334,6 +334,12 @@ async function searchAmazonImages(query, max = 10) {
 
 // What Google knows about an exact Amazon product code: its listing title
 // and a photo, so a pasted link can be read when Amazon won't show us the page.
+// Plain web results: [{ link, title, snippet }]
+async function searchWeb(q, num = 10) {
+  const data = await serperPost(WEB_ENDPOINT, { q, num });
+  return ((data && data.organic) || []).map((r) => ({ link: r.link || '', title: r.title || '', snippet: r.snippet || '' }));
+}
+
 async function lookupAsin(asin) {
   const [web, img] = await Promise.all([
     serperPost(WEB_ENDPOINT, { q: `amazon.com ${asin}`, num: 10 }),
@@ -348,4 +354,4 @@ async function lookupAsin(asin) {
   return { title, image: pic ? pic.imageUrl : '', price };
 }
 
-module.exports = { searchAmazonImages, lookupAsin, searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };
+module.exports = { searchWeb, searchAmazonImages, lookupAsin, searchInspiration, searchProducts, searchKits, findFullImage, findListing, isSearchLink, isProductPage, retailerName, titleOverlap, productUrl };

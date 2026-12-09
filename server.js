@@ -3,11 +3,12 @@ const path = require('path');
 const { analyzeSpace, extractItems } = require('./mcp-servers/gemini-vision');
 const { generateImages } = require('./mcp-servers/gemini-image');
 const themeStore = require('./mcp-servers/theme-store');
-const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin, searchAmazonImages } = require('./mcp-servers/serper-search');
+const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, lookupAsin, searchAmazonImages, searchWeb } = require('./mcp-servers/serper-search');
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
 const { characterOf, charactersIn } = require('./lib/characters');
 const { matchTheme, rankThemes, MIN_ITEMS, THEMES } = require('./lib/themes');
+const inspoLib = require('./lib/inspo');
 const { createCatalog, productKey } = require('./lib/catalog');
 const { readLink, linksIn } = require('./lib/picks');
 const { runSeed, SEED, tagBatch } = require('./lib/seed');
@@ -898,6 +899,7 @@ app.post('/api/moodboard', async (req, res) => {
   if (direction && direction.name) {
     userMsg += `\n\nThe user chose this look — keep it exactly (same name, palette and motif):\n` +
       `- Name: ${String(direction.name).slice(0, 60)}\n- Description: ${String(direction.description || '').slice(0, 300)}\n` +
+      (Array.isArray(direction.seen) && direction.seen.length ? `- Seen in the real party photo it comes from (find very close matches for these first): ${direction.seen.slice(0, 12).map((x) => String(x).slice(0, 60)).join('; ')}\n` : '') +
       `- Palette: ${(direction.palette || []).slice(0, 5).join(', ')}\n- Motif: ${String(direction.signature_motif || 'none').slice(0, 40)}`;
     if (seedPicks.length) {
       userMsg += `\nAlready on the board (do not repeat these kinds of item): ${seedPicks.map((p) => p.item_name).join('; ')}.` +
@@ -1418,6 +1420,107 @@ app.post('/api/admin/products/:id', admin, async (req, res) => {
 
 // Your own picks: paste links (one or many, words around them are fine).
 // Each is read, tagged by Claude, and kept: a person chose it.
+// ── Real parties from blogs ──
+const inspoTheme = (t) => { const m = matchTheme(t); return m ? m.theme : String(t || '').trim(); };
+const publicPost = (x) => ({ id: x.id, url: x.url, title: x.title, image: x.image, site: x.site, author: x.author || '' });
+
+app.get('/api/inspo', async (req, res) => {
+  try {
+    await ready();
+    const theme = inspoTheme(req.query.theme);
+    if (!theme) return res.json({ posts: [] });
+    const posts = await catalog.listInspo({ theme, status: 'approved', limit: 8 });
+    res.json({ posts: posts.map(publicPost) });
+  } catch (err) {
+    console.error('[inspo]', err.message);
+    res.json({ posts: [] });
+  }
+});
+
+// The photo → a look to shop. Read once, then kept with the post.
+async function photoBytes(url) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`photo answered ${r.status}`);
+  const type = (r.headers.get('content-type') || '').split(';')[0];
+  if (!/^image\/(jpeg|png|gif|webp)$/.test(type)) throw new Error(`photo type ${type || 'unknown'}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 4.5e6) throw new Error('photo too large');
+  return { type, data: buf.toString('base64') };
+}
+async function lookFromPhoto(post) {
+  let image;
+  try { const b = await photoBytes(post.image); image = { type: 'base64', media_type: b.type, data: b.data }; }
+  catch { image = { type: 'url', url: post.image }; }
+  const call = (model) => callAgentTool({
+    system: inspoLib.LOOK_FROM_PHOTO_SYSTEM, tool: inspoLib.LOOK_FROM_PHOTO_TOOL, model, max_tokens: 800, timeout: 20000,
+    messages: [{ role: 'user', content: [{ type: 'image', source: image }, { type: 'text', text: `Party photo from "${post.title}" (${post.site}). Describe the look to shop.` }] }],
+  });
+  const l = await call(looksModel).catch(() => call(AGENT_MODEL));
+  return {
+    name: String(l.name || 'This look').slice(0, 40),
+    description: String(l.description || '').slice(0, 300),
+    palette: (Array.isArray(l.palette) ? l.palette : []).filter((c) => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 5),
+    signature_motif: String(l.signature_motif || 'none').slice(0, 40),
+    seen: (Array.isArray(l.seen) ? l.seen : []).map((x) => String(x).slice(0, 60)).slice(0, 12),
+  };
+}
+
+app.post('/api/inspo/:id/look', async (req, res) => {
+  try {
+    await ready();
+    const post = await catalog.getInspo(req.params.id);
+    if (!post || post.status !== 'approved') return res.status(404).json({ error: 'That party photo is gone' });
+    let look = post.look;
+    if (!look) {
+      const t0 = Date.now();
+      look = await lookFromPhoto(post);
+      catalog.updateInspo(post.id, { look }).catch(() => {});
+      console.log('[inspo] read photo', post.id, `${Date.now() - t0}ms`);
+    }
+    res.json({ direction: { ...look, source: publicPost(post) } });
+  } catch (err) {
+    console.error('[inspo] look failed:', err.message);
+    res.status(502).json({ error: "Couldn't read that photo. Try another one." });
+  }
+});
+
+app.get('/api/admin/inspo', admin, async (req, res) => {
+  res.json({ posts: await catalog.listInspo({ theme: req.query.theme ? inspoTheme(req.query.theme) : null, status: req.query.status || null, limit: 200 }) });
+});
+// Paste a blog post: it's your pick, so it goes live.
+app.post('/api/admin/inspo', admin, async (req, res) => {
+  const { url, theme } = req.body || {};
+  if (!theme) return res.status(400).json({ error: 'Pick a theme first' });
+  try {
+    const post = await inspoLib.readPost(String(url || '').trim());
+    if (!inspoLib.isBlog(post.url)) return res.status(400).json({ error: 'That looks like a store or social site, not a blog post' });
+    const added = await catalog.addInspo([{ ...post, theme: inspoTheme(theme), status: 'approved', source: 'manual' }]);
+    res.json({ ok: true, added, post });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+// Find posts for a theme: top blog results, waiting for review.
+app.post('/api/admin/inspo/find', admin, async (req, res) => {
+  const t = matchTheme(req.body && req.body.theme) || THEMES.find((x) => x.theme === (req.body && req.body.theme));
+  if (!t) return res.status(400).json({ error: 'Pick a theme first' });
+  try {
+    const posts = await inspoLib.findPosts({ theme: t.theme, word: t.word, occasions: t.occasions, searchWeb });
+    const added = await catalog.addInspo(posts.map((p) => ({ ...p, theme: t.theme, status: 'pending', source: 'auto' })));
+    res.json({ ok: true, found: posts.length, added });
+  } catch (err) {
+    console.error('[inspo] find failed:', err.message);
+    res.status(502).json({ error: 'Search failed, try again' });
+  }
+});
+app.post('/api/admin/inspo/:id', admin, async (req, res) => {
+  const { status } = req.body || {};
+  if (status && !['pending', 'approved', 'cut'].includes(status)) return res.status(400).json({ error: 'bad status' });
+  const x = await catalog.updateInspo(req.params.id, req.body || {});
+  if (!x) return res.status(404).json({ error: 'not found' });
+  res.json({ ok: true, post: x });
+});
+
 app.post('/api/admin/picks', admin, async (req, res) => {
   const links = linksIn(req.body?.text);
   if (!links.length) return res.status(400).json({ error: 'Paste at least one product link' });

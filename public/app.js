@@ -1241,10 +1241,78 @@
     return card;
   }
 
+  // ── Real parties from blogs ──
+  // Shown like a link preview: the post's own photo, credited, linked back.
+  // The main button keeps people here ("Get this look"); the post is a tap away.
+  const credit = (p) => `${p.author ? `by ${escapeHtml(p.author)} · ` : ''}${escapeHtml(p.site || '')}`;
+
+  function renderInspo(d) {
+    const theme = data.partyPlan.themePreference || '';
+    $('#directions-title').textContent = 'Real parties';
+    $('#directions-sub').textContent = `${theme ? `${theme} · ` : ''}from party bloggers`;
+    renderBecause();
+    directionsList.innerHTML = '';
+    const grid = document.createElement('div');
+    grid.className = 'inspo-grid';
+    d.inspo.forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'inspo-card';
+      b.innerHTML = `<span class="inspo-photo"><img src="${escapeHtml(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('.inspo-card').remove()"></span>
+        <span class="inspo-title">${escapeHtml(p.title)}</span><span class="inspo-credit">${credit(p)}</span>`;
+      b.addEventListener('click', () => openInspo(p));
+      grid.appendChild(b);
+    });
+    directionsList.appendChild(grid);
+    const alt = document.createElement('button');
+    alt.type = 'button';
+    alt.className = 'btn btn-secondary looks-again';
+    alt.textContent = 'Or see 3 looks made from products';
+    alt.addEventListener('click', () => startDirections(d.text, { keepPlan: true, inspo: false }));
+    directionsList.appendChild(alt);
+  }
+
+  function openInspo(p) {
+    const sheet = document.createElement('div');
+    sheet.className = 'inspo-sheet';
+    sheet.innerHTML = `<div class="inspo-sheet-card" role="dialog" aria-label="${escapeHtml(p.title)}">
+        <button type="button" class="inspo-close" aria-label="Close">✕</button>
+        <img src="${escapeHtml(p.image)}" alt="" referrerpolicy="no-referrer">
+        <div class="inspo-sheet-body">
+          <div class="inspo-title">${escapeHtml(p.title)}</div>
+          <div class="inspo-credit">${credit(p)}</div>
+          <button type="button" class="btn btn-primary inspo-get">Get this look</button>
+          <div class="inspo-note">We'll find real items, as close as we can.</div>
+          <a class="inspo-read" href="${escapeHtml(p.url)}" target="_blank" rel="noopener">Read the full post on ${escapeHtml(p.site || 'their site')} ↗</a>
+        </div></div>`;
+    const close = () => sheet.remove();
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) close(); });
+    sheet.querySelector('.inspo-close').addEventListener('click', close);
+    const get = sheet.querySelector('.inspo-get');
+    get.addEventListener('click', async () => {
+      get.disabled = true;
+      get.textContent = 'Reading the photo…';
+      try {
+        const r = await fetch(`/api/inspo/${p.id}/look`, { method: 'POST' });
+        const j = await r.json();
+        if (!r.ok || !j.direction) throw new Error(j.error || 'Something went wrong');
+        close();
+        startBoard({ direction: j.direction });
+      } catch (err) {
+        get.disabled = false;
+        get.textContent = 'Get this look';
+        sheet.querySelector('.inspo-note').textContent = err.message;
+      }
+    });
+    document.body.appendChild(sheet);
+  }
+
   function renderDirections() {
     const d = data.directions;
     if (!d || !d.looks) return;
     clearStageError('directions-screen');
+    $('#looks-intro').classList.toggle('hidden', !!(d.inspo && d.inspo.length));
+    if (d.inspo && d.inspo.length) return renderInspo(d);
     $('#directions-title').textContent = 'Your party, 3 ways';
     const hasAnswers = M.answerChips(data.answers || {}).length > 0;
     $('#directions-sub').textContent = !hasAnswers && d.text ? `For: ${d.text}` : 'Each one is a different style';
@@ -1312,6 +1380,25 @@
       if (journey.state === 'directions') renderDirections();
     };
 
+    // A theme with real party photos from blogs shows those first: real
+    // inspiration, credited, each with "Get this look". Otherwise (or when
+    // asked) the 3 product looks.
+    const theme = data.partyPlan && data.partyPlan.themePreference;
+    if (theme && opts.inspo !== false) {
+      fetch(`/api/inspo?theme=${encodeURIComponent(theme)}`).then((r) => r.json()).catch(() => ({ posts: [] })).then(({ posts = [] }) => {
+        if (token !== dirReq) return;
+        if (posts.length >= 2) {
+          data.directions = { text: words, looks: [], inspo: posts };
+          if (journey.state === 'directing') journey.send('DIRECTIONS_READY');
+          if (journey.state === 'directions') renderDirections();
+          return;
+        }
+        streamLooks();
+      });
+    } else streamLooks();
+    return true;
+
+    function streamLooks() {
     streamNdjson('/api/directions', { text: words, plan: data.partyPlan }, (ev) => {
       if (token !== dirReq) return false; // superseded or left
       if (ev.type === 'plan') {
@@ -1356,7 +1443,7 @@
       saveData(data);
       if (journey.state === 'directions') renderDirections();
     });
-    return true;
+    }
   }
 
   function pickLook(look) {
@@ -1535,6 +1622,8 @@
       ? `Finding ${loading} more…`
       : `${ready.length} real product${ready.length === 1 ? '' : 's'}${stores.length ? ' · ' + stores.slice(0, 3).join(', ') : ''}`;
     $('#board-intro').textContent = (b.theme && b.theme.description) || '';
+    const src = b.direction && b.direction.source;
+    if (src && src.url) $('#board-intro').insertAdjacentHTML('beforeend', ` <span class="inspo-from">Inspired by <a href="${escapeHtml(src.url)}" target="_blank" rel="noopener">${escapeHtml(src.title || src.site)}</a> · ${escapeHtml(src.site || '')}</span>`);
 
     const setup = $('#board-setup');
     const details = $('#board-details');

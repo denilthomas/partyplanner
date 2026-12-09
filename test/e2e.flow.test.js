@@ -385,3 +385,49 @@ test('a look that does not load is called out, with Try again', async () => {
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('a theme with real party photos shows those first; Get this look builds the board from one', async () => {
+  const photo = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="50"><rect width="40" height="50" fill="#c0392b"/></svg>');
+  const posts = [
+    { id: 7, url: 'https://sweetblog.com/cherry', title: 'A Very Cherry Baby Shower', image: photo, site: 'Sweet Blog', author: 'Anna' },
+    { id: 8, url: 'https://other.blog/cherry', title: 'Cherry on top brunch', image: photo, site: 'other.blog', author: '' },
+  ];
+  const { page, calls, errors } = await h.openApp(browser, server.url, {
+    routes: {
+      '/api/inspo': () => ({ json: { posts } }),
+      '/api/inspo/7/look': () => ({ delay: 100, json: { direction: { name: 'Red Gingham Cherry', description: 'Cherries and gingham.', palette: ['#c0392b', '#ffffff'], signature_motif: 'red cherries', seen: ['red gingham tablecloth'], source: posts[0] } } }),
+    },
+  });
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Baby shower').click());
+  await chipFor(page, 'Cherry on top');
+  await h.skipQuestions(page);
+  await h.waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelector('.inspo-card'));
+  assert.equal(await h.text(page, '#directions-title'), 'Real parties');
+  assert.equal(await h.text(page, '#directions-sub'), 'Cherry on top · from party bloggers');
+  assert.ok(!calls.some((c) => c.path === '/api/directions'), 'no product looks written while photos are enough');
+  assert.equal(await page.$$eval('.inspo-card', (els) => els.length), 2);
+  assert.equal(await h.text(page, '.inspo-card .inspo-credit'), 'by Anna · Sweet Blog', 'credit on every card');
+  await page.$eval('.inspo-card', (el) => el.click());
+  await page.waitForSelector('.inspo-sheet');
+  assert.equal(await page.$eval('.inspo-read', (a) => a.href), 'https://sweetblog.com/cherry', 'a tap away from the post');
+  assert.equal(await page.$eval('.inspo-read', (a) => a.target), '_blank');
+  await h.tap(page, '.inspo-get');
+  await h.waitFor(page, () => document.body.dataset.stage === 'board');
+  const board = calls.find((c) => c.path === '/api/moodboard').body;
+  assert.equal(board.direction.name, 'Red Gingham Cherry');
+  assert.deepEqual(board.direction.seen, ['red gingham tablecloth']);
+  await h.waitFor(page, () => document.querySelector('.inspo-from'));
+  assert.match(await h.text(page, '.inspo-from'), /Inspired by A Very Cherry Baby Shower · Sweet Blog/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('no photos for a theme: the 3 product looks, as before', async () => {
+  const { page, calls } = await h.openApp(browser, server.url, { routes: { '/api/inspo': () => ({ json: { posts: [] } }) } });
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Baby shower').click());
+  await chipFor(page, 'Cherry on top');
+  await h.skipQuestions(page);
+  await h.waitFor(page, () => document.body.dataset.stage === 'directions' && document.querySelector('.look-card'));
+  assert.ok(calls.some((c) => c.path === '/api/directions'));
+  await page.close();
+});

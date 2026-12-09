@@ -66,6 +66,10 @@
   <header>
     <h1>Review the catalog</h1>
     <div class="sub" id="counts">Loading…</div>
+    <div class="row tabs" id="kinds">
+      <button data-kind="products" class="on">Products</button>
+      <button data-kind="photos">Party photos</button>
+    </div>
     <div class="row tabs" id="tabs">
       <button data-status="pending" class="on">To review</button>
       <button data-status="approved">Kept</button>
@@ -105,6 +109,7 @@
   let token = '';
   try { token = localStorage.getItem('utsav-admin') || ''; } catch {}
   let status = 'pending';
+  let kind = 'products'; // or 'photos': real parties from blogs
   let offset = 0;
   let shown = [];
   const PAGE = 40;
@@ -179,6 +184,17 @@
   }
   $('#seed').onclick = async () => {
     const theme = $('#theme').value;
+    if (kind === 'photos') {
+      if (!theme) return alert('Pick a theme first');
+      const b = $('#seed');
+      b.disabled = true; b.textContent = 'Finding…';
+      try {
+        const r = await api('/api/admin/inspo/find', { method: 'POST', body: JSON.stringify({ theme }) });
+        $('#seed-status').textContent = `Found ${r.found} blog posts · ${r.added} new, waiting below`;
+        showTab('pending');
+      } catch (err) { alert(err.message); } finally { b.disabled = false; b.textContent = 'Find photos'; }
+      return;
+    }
     const what = theme ? `the "${theme}" theme (about 26 searches)` : 'all themes (about 570 searches)';
     if (!confirm(`Stock ${what}? It runs in the background.`)) return;
     const r = await api('/api/admin/seed', { method: 'POST', body: JSON.stringify(theme ? { themes: [theme] } : {}) });
@@ -223,6 +239,46 @@
     return el;
   }
 
+  // A blog post: its preview photo, title and site; Keep shows it to users.
+  function photoCard(p) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = `
+      <div class="ph"><img src="${esc(p.image)}" alt="" loading="lazy" referrerpolicy="no-referrer"><a href="${esc(p.url)}" target="_blank" rel="noopener" aria-label="Open post"></a></div>
+      <div class="body">
+        <div class="title">${esc(p.title)}</div>
+        <div class="meta">${p.author ? `${esc(p.author)} · ` : ''}${esc(p.site)} · ${esc(p.theme)}${p.source === 'manual' ? ' · added by you' : ''}</div>
+        <div class="acts">
+          ${status !== 'approved' ? '<button class="btn keep" data-s="approved" type="button">Keep</button>' : ''}
+          ${status !== 'cut' ? '<button class="btn cut" data-s="cut" type="button">Cut</button>' : ''}
+          ${status !== 'pending' ? '<button class="btn ghost" data-s="pending" type="button">Undo</button>' : ''}
+        </div>
+      </div>`;
+    el.querySelectorAll('[data-s]').forEach((b) => { b.onclick = async () => {
+      el.classList.add('gone');
+      try {
+        await api(`/api/admin/inspo/${p.id}`, { method: 'POST', body: JSON.stringify({ status: b.dataset.s }) });
+        setTimeout(() => { el.remove(); shown = shown.filter((x) => x !== p.id); if (!document.querySelector('.card')) load(true); }, 250);
+      } catch (err) { el.classList.remove('gone'); alert(err.message); }
+    }; });
+    return el;
+  }
+
+  $('#kinds').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    kind = b.dataset.kind;
+    document.querySelectorAll('#kinds button').forEach((x) => x.classList.toggle('on', x === b));
+    const photos = kind === 'photos';
+    $('#seed').textContent = photos ? 'Find photos' : 'Stock';
+    $('#picks-open').textContent = photos ? '+ Add blog post' : '+ Add by link';
+    $('#picks-text').placeholder = photos ? 'Paste blog post links, one per line' : 'Paste product links (Amazon, Etsy, Target, Walmart…), one or many';
+    $('#picks-hint').textContent = photos ? 'Added as kept, under the theme chosen above. We show their preview photo with credit and a link back.' : 'Added as kept, under the theme chosen above (or none). Claude tags each one.';
+    $('#picks-add').textContent = photos ? 'Add posts' : 'Add to catalog';
+    $('#seed-status').textContent = photos ? 'Find photos: searches top party blogs for the chosen theme (2 searches) and reads each post\'s preview.' : '';
+    showTab(status);
+  };
+
   async function decide(el, id, to) {
     el.classList.add('gone');
     try {
@@ -234,6 +290,10 @@
 
   $('#keep-all').onclick = async () => {
     if (!shown.length || !confirm(`Keep all ${shown.length} shown?`)) return;
+    if (kind === 'photos') {
+      for (const id of shown) await api(`/api/admin/inspo/${id}`, { method: 'POST', body: JSON.stringify({ status: 'approved' }) });
+      return load(true);
+    }
     await api('/api/admin/products', { method: 'POST', body: JSON.stringify({ ids: shown, status: 'approved' }) });
     load(true);
     refreshStats();
@@ -242,6 +302,14 @@
   async function load(reset) {
     if (reset) { offset = 0; shown = []; $('#grid').innerHTML = ''; }
     const theme = $('#theme').value;
+    if (kind === 'photos') {
+      const { posts } = await api(`/api/admin/inspo?status=${status}${theme ? `&theme=${encodeURIComponent(theme)}` : ''}`);
+      posts.forEach((p) => { $('#grid').appendChild(photoCard(p)); shown.push(p.id); });
+      $('#empty').classList.toggle('hidden', !!document.querySelector('.card'));
+      $('#more').classList.add('hidden');
+      $('#keep-all').classList.toggle('hidden', status !== 'pending');
+      return;
+    }
     const { products } = await api(`/api/admin/products?status=${status}&offset=${offset}&limit=${PAGE}${theme ? `&theme=${encodeURIComponent(theme)}` : ''}`);
     products.forEach((p) => { $('#grid').appendChild(card(p)); shown.push(p.id); });
     offset += products.length;
@@ -272,6 +340,25 @@
     btn.disabled = true;
     btn.textContent = 'Adding…';
     $('#picks-results').innerHTML = '';
+    if (kind === 'photos') {
+      const theme = $('#theme').value;
+      const urls = text.match(/https?:\/\/\S+/g) || [];
+      const rows = [];
+      if (!theme) rows.push('<div class="res bad">Pick a theme first</div>');
+      else for (const u of urls) {
+        try {
+          const r = await api('/api/admin/inspo', { method: 'POST', body: JSON.stringify({ url: u, theme }) });
+          rows.push(`<div class="res"><img src="${esc(r.post.image)}" alt="" referrerpolicy="no-referrer"><div>${esc(r.post.title)}<div class="sub">${esc(r.post.site)}${r.added ? '' : ' · already added'}</div></div></div>`);
+        } catch (err) {
+          rows.push(`<div class="res"><div class="bad">✕</div><div>${esc(err.message)}<div class="sub">${esc(u.slice(0, 60))}</div></div></div>`);
+        }
+      }
+      $('#picks-results').innerHTML = rows.join('');
+      btn.disabled = false;
+      btn.textContent = 'Add posts';
+      if (status === 'approved') load(true);
+      return;
+    }
     try {
       const r = await api('/api/admin/picks', { method: 'POST', body: JSON.stringify({ text, theme: $('#theme').value || null }) });
       $('#picks-results').innerHTML = `<div class="sub">${r.added} added</div>` + r.results.map((x) => (x.ok
