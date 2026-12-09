@@ -230,8 +230,8 @@ test('parties: a party left at Home reopens at its furthest step', () => {
 test('superheroes: asks which one; the hero becomes the theme', () => {
   let a = M.startAnswers('Birthday');
   a = M.answer(a, 'who', 'kid');
-  assert.equal(M.questionsFor(a)[0], 'theme', 'a theme first: one we carry, typed, or Help me pick');
-  a = M.answer(M.answer(a, 'theme', 'help'), 'when', 3);
+  assert.deepEqual(M.questionsFor(a).slice(0, 2), ['star', 'theme'], 'the name, then a theme: one we carry, typed, or Help me pick');
+  a = M.answer(M.answer(M.answer(a, 'star', null), 'theme', 'help'), 'when', 3);
   assert.equal(M.questionsFor(a)[0], 'into');
   a = M.answer(a, 'into', 'Superheroes');
   assert.equal(M.questionsFor(a)[0], 'which');

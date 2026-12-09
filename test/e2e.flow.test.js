@@ -40,12 +40,12 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
   assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
   assert.equal(await h.text(page, '#ask-progress'), '1 of 4');
   await chipFor(page, 'Kid (5–12)');
-  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
-  await chipFor(page, 'Dinosaurs'); // a theme we've stocked
-  assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
+  assert.equal(await h.text(page, '#ask-title'), "Who's the star?", 'the name comes early');
   await page.type('#ask-body input[data-k="name"]', 'Leo');
   await page.type('#ask-body input[data-k="age"]', '6');
   await h.tap(page, '#ask-next');
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
+  await chipFor(page, 'Dinosaurs'); // a theme we've stocked
   assert.equal(await h.text(page, '#ask-title'), 'Where, and about how many?');
   await page.evaluate(() => [...document.querySelectorAll('#ask-body [data-k="where"] .pp-chip')].find((b) => b.textContent === 'Backyard / outdoors').click());
   await page.evaluate(() => [...document.querySelectorAll('#ask-body [data-k="size"] .pp-chip')].find((b) => b.textContent === '15–30').click());
@@ -67,6 +67,9 @@ test('Help me pick: the month, what they are into, then theme cards; works for g
   const { page, calls, errors } = await h.openApp(browser, server.url);
   await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Birthday').click());
   await chipFor(page, 'Grown-up');
+  assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
+  await page.type('#ask-body input[data-k="name"]', 'Raj');
+  await h.tap(page, '#ask-next');
   await h.tap(page, '.help-pick');
   assert.equal(await h.text(page, '#ask-title'), 'When is the party?');
   const months = await page.$$eval('#ask-body .pp-chip', (els) => els.map((e) => e.textContent));
@@ -74,12 +77,12 @@ test('Help me pick: the month, what they are into, then theme cards; works for g
   await chipFor(page, months[2]);
   assert.equal(await h.text(page, '#ask-title'), 'What are they into?');
   await chipFor(page, 'Golf');
-  assert.match(await h.text(page, '#ask-title'), /^Themes that fit a grown-up birthday in [A-Z][a-z]+$/);
+  assert.match(await h.text(page, '#ask-title'), /^Themes that fit Raj's birthday in [A-Z][a-z]+$/);
   const themesCall = calls.filter((c) => c.path === '/api/themes').at(-1);
   assert.ok(themesCall, 'cards come from the stocked themes');
   await page.waitForSelector('.theme-card');
   await page.$$eval('.theme-card', (els) => els[1].click());
-  assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
+  assert.equal(await h.text(page, '#ask-title'), 'Where, and about how many?');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions');
   const text = calls.find((c) => c.path === '/api/directions').body.text;
@@ -111,9 +114,11 @@ test('every question can be skipped, and Back goes to the previous question', as
   assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
   assert.equal(await page.$eval('#ask-body .pp-chip', (b) => b.textContent), 'Turning 1 🎂', '1st birthdays first');
   await page.evaluate(() => document.querySelector('#ask-body .pp-chip').click());
+  assert.equal(await h.text(page, '#ask-title'), "What's the little one's name?");
+  await h.tap(page, '#ask-skip');
   assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
   await chipFor(page, 'Cherry on top');
-  assert.equal(await h.text(page, '#ask-title'), "What's the little one's name?");
+  assert.equal(await h.text(page, '#ask-title'), 'Where, and about how many?');
   await h.tap(page, '#ask-back');
   assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
   await h.skipQuestions(page);
@@ -126,6 +131,7 @@ test('a "Because you said" chip asks just that question again and refreshes the 
   const { page, calls } = await h.openApp(browser, server.url);
   await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Birthday").click());
   await chipFor(page, 'Kid (5–12)');
+  await h.tap(page, '#ask-skip');
   await chipFor(page, 'Dinosaurs');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));

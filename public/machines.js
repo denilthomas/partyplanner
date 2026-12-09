@@ -255,13 +255,16 @@
   const answered = (a, k) => a[k] != null && a[k] !== '';
 
   // The questions still to ask, in order.
-  //   who (birthdays) → theme: one we carry, typed, or "Help me pick" →
-  //   when → what they're into (birthdays past 1) → which hero → theme cards
-  //   → name & age → where & how many
+  //   who (birthdays) → name & age → theme: one we carry, typed, or
+  //   "Help me pick" → when → what they're into (birthdays past 1) → which
+  //   hero → theme cards → where & how many
   function questionsFor(a) {
     const q = [];
     const bday = isBirthday(a);
-    if (bday && !answered(a, 'who')) { q.push('who', 'theme'); return q.concat(rest(a, bday)); }
+    if (bday && !answered(a, 'who')) return ['who', 'star', 'theme', 'where'];
+    // the name first, so the rest can say "Leo's birthday"
+    const named = bday || /retire|graduat|anniversar/i.test(a.occasion || '');
+    if (named && !answered(a, 'name') && !answered(a, 'star')) q.push('star');
     if (!answered(a, 'theme')) q.push('theme');
     else if (a.theme === 'help') {
       if (!answered(a, 'when')) q.push('when');
@@ -269,12 +272,6 @@
       if (WHICH[a.into] && !answered(a, 'which')) q.push('which');
       q.push('pick');
     }
-    return q.concat(rest(a, bday));
-  }
-  function rest(a, bday) {
-    const q = [];
-    const named = bday || /retire|graduat|anniversar/i.test(a.occasion || '');
-    if (named && !answered(a, 'name') && !answered(a, 'star')) q.push('star');
     if (!answered(a, 'where') && !answered(a, 'size')) q.push('where');
     return q;
   }
