@@ -74,7 +74,7 @@ test('Help me pick: the month, what they are into, then theme cards; works for g
   await chipFor(page, months[2]);
   assert.equal(await h.text(page, '#ask-title'), 'What are they into?');
   await chipFor(page, 'Golf');
-  assert.equal(await h.text(page, '#ask-title'), 'Themes that fit');
+  assert.match(await h.text(page, '#ask-title'), /^Themes that fit a grown-up birthday in [A-Z][a-z]+$/);
   const themesCall = calls.filter((c) => c.path === '/api/themes').at(-1);
   assert.ok(themesCall, 'cards come from the stocked themes');
   await page.waitForSelector('.theme-card');

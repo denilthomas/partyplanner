@@ -246,3 +246,11 @@ test('superheroes: asks which one; the hero becomes the theme', () => {
   assert.equal(M.planFromAnswers(own).themePreference, 'Superheroes');
   assert.ok(!M.questionsFor(M.answer(a, 'into', 'Dinosaurs')).includes('which'), 'only for families of characters');
 });
+
+test('theme cards say which party they are for', () => {
+  const t = (a) => M.questionFor('pick', a).title;
+  assert.equal(t({ occasion: 'Birthday', who: 'kid', when: 3 }), "Themes that fit a kid's birthday in March");
+  assert.equal(t({ occasion: 'Birthday', who: 'one', name: 'Mia' }), "Themes that fit Mia's 1st birthday");
+  assert.equal(t({ occasion: 'Bridal shower', when: 5 }), 'Themes that fit a bridal shower in May');
+  assert.equal(t({ occasion: 'Anniversary', when: 'surprise' }), 'Themes that fit an anniversary');
+});

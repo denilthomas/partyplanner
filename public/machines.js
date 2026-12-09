@@ -227,8 +227,27 @@
     if (key === 'which') return WHICH[a.into];
     if (key === 'into') return grownUp(a) ? QUESTIONS.intoAdult : QUESTIONS.into;
     if (key === 'when') return { ...QUESTIONS.when, options: monthOptions() };
+    if (key === 'pick') return { ...QUESTIONS.pick, title: `Themes that fit ${partyPhrase(a)}` };
     return QUESTIONS[key];
   };
+
+  // "Leo's 1st birthday", "a kid's birthday", "a bridal shower in March".
+  function partyPhrase(a = {}) {
+    const name = real(a.name) ? String(a.name).trim() : '';
+    const month = real(a.when) ? MONTH_NAMES[a.when - 1] : '';
+    let what;
+    if (isBirthday(a)) {
+      const first = a.who === 'one' || Number(a.age) === 1;
+      const base = first ? '1st birthday' : 'birthday';
+      if (name) what = `${name}'s ${base}`;
+      else if (first) what = 'a 1st birthday';
+      else what = { little: "a little one's birthday", kid: "a kid's birthday", teen: "a teen's birthday", adult: 'a grown-up birthday' }[a.who] || 'a birthday';
+    } else {
+      const occ = String(real(a.occasion) ? a.occasion : 'party').toLowerCase();
+      what = name ? `${name}'s ${occ}` : `${/^[aeiou]/.test(occ) ? 'an' : 'a'} ${occ}`;
+    }
+    return month ? `${what} in ${month}` : what;
+  }
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const chosenTheme = (a) => (real(a.theme) && a.theme !== 'help' ? a.theme : null);
 
@@ -624,7 +643,7 @@
 
   return {
     createMachine,
-    QUESTIONS, WHICH, questionFor, questionsFor, monthOptions, dateOfMonth, chosenTheme, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
+    QUESTIONS, WHICH, questionFor, questionsFor, monthOptions, dateOfMonth, chosenTheme, partyPhrase, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
     PARTY_FIELDS, emptyParty, partyHasContent, snapshotParty, upsertParty, partyTitle, partyStatus,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,
