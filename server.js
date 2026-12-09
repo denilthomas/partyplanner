@@ -778,15 +778,15 @@ function colorWord(hex) {
 
 const STYLE_OF_ROLE = { classic: ['classic', 'playful'], twist: ['rustic', 'boho', 'elegant'], minimal: ['minimal', 'modern', 'elegant'], all_in: ['playful', 'classic'], bold: ['playful', 'modern'], play: ['playful'] };
 
-async function catalogPick(piece, ctx = {}, usedKeys = new Set()) {
+async function catalogPick(piece, ctx = {}, usedKeys = new Set(), { basic = false } = {}) {
   try {
     await ready();
-    const themes = [ctx.theme, cleanMotif(ctx.licensed), ctx.stockTheme].filter(Boolean);
-    if (!themes.length) return null; // without a theme the catalog can't tell what fits
+    const themes = basic ? [] : [ctx.theme, cleanMotif(ctx.licensed), ctx.stockTheme].filter(Boolean);
+    if (!themes.length && !basic) return null; // without a theme the catalog can't tell what fits
     const found = await catalog.find({
       zone: zoneOf(piece), themes, occasion: ctx.occasion, item: piece.item_name,
       colors: (ctx.palette || []).map(colorWord).filter(Boolean), styles: STYLE_OF_ROLE[ctx.role] || [],
-      licensed: !!piece.licensed, character: characterOf(ctx.licensed), exclude: usedKeys, limit: 8,
+      licensed: !!piece.licensed, character: characterOf(ctx.licensed), exclude: usedKeys, limit: 8, basic,
     });
     // pieces look up in parallel: check and claim with no await between
     const p = found.find((x) => !usedKeys.has(x.key));
@@ -812,10 +812,30 @@ function saveGap(piece, c, ctx = {}) {
 
 // Catalog first, then live search. A curated theme we've stocked stays in
 // the catalog: an empty slot shows the look's colors instead of a guess.
-async function findForPiece(piece, used, misses, ctx, usedKeys) {
+//
+// Remix, for a theme we haven't stocked ("farm animals"): plain pieces come
+// from vetted basics in the look's colors (red balloons, a gold cake stand);
+// only the themed pieces (barn topper, farm banner) are searched live, at
+// most LIVE_PER_LOOK a look. Live finds are tagged fresh and wait for review.
+const LIVE_PER_LOOK = Number(process.env.LIVE_PER_LOOK) || 3;
+async function findForPiece(piece, used, misses, ctx = {}, usedKeys) {
   const hit = await catalogPick(piece, ctx, usedKeys);
   if (hit) { claim(hit, used); return hit; }
-  if (process.env.CATALOG_ONLY !== '0' && ctx && ctx.stockTheme && await isStocked(ctx.stockTheme)) return null;
+  if (process.env.CATALOG_ONLY === '0') return liveFind(piece, used, misses, ctx);
+  if (ctx.stockTheme && await isStocked(ctx.stockTheme)) return null;
+  // remix
+  if (!needsFitCheck(piece, ctx)) {
+    const basic = await catalogPick(piece, ctx, usedKeys, { basic: true });
+    if (basic) { claim(basic, used); return { ...basic, basic: true }; }
+  }
+  if (ctx.liveLeft != null) {
+    if (ctx.liveLeft <= 0) return null;
+    ctx.liveLeft--;
+  }
+  const c = await liveFind(piece, used, misses, ctx);
+  return c ? { ...c, fresh: true } : null;
+}
+async function liveFind(piece, used, misses, ctx) {
   const c = await findBoardProduct(piece, used, misses, ctx);
   saveGap(piece, c, ctx);
   return c;
@@ -845,7 +865,7 @@ function pickFor(piece, c) {
     item_name: piece.item_name,
     bucket: piece.bucket,
     shot: piece.shot || 'detail',
-    product: c ? { title: c.name, retailer: c.retailer, link: c.url, price: c.price, thumbnail: c.image } : null,
+    product: c ? { title: c.name, retailer: c.retailer, link: c.url, price: c.price, thumbnail: c.image, ...(c.fresh ? { fresh: true } : {}) } : null,
     personalized: !!(piece.personalized || (c && PERSONALIZED.test(c.name))),
     pack_size: pack > 0 ? pack : null, // per-guest items: quantity = guests / pack_size
     quantity,
@@ -1200,7 +1220,7 @@ app.post('/api/directions', async (req, res) => {
       names.add(name.toLowerCase());
       timings.name_source[i] = bank.includes(name) ? 'bank' : 'new';
       const head = { name, description: String(d.description || '').slice(0, 300), palette: (d.palette || []).slice(0, 4), signature_motif: d.signature_motif || 'none' };
-      L.ctx = { ...fitContext(plan, head), role: roles[i].key };
+      L.ctx = { ...fitContext(plan, head), role: roles[i].key, liveLeft: LIVE_PER_LOOK };
       if (!L.ctx.occasion) L.ctx.occasion = d.occasion || null;
       if (timings.first_look_ms == null) timings.first_look_ms = Date.now() - t0;
       timings.shown[i] = true;
@@ -1450,7 +1470,7 @@ if (require.main === module) {
   });
 }
 
-app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool, catalogPick, colorWord };
+app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool, catalogPick, colorWord, findForPiece };
 app._retagCharacters = retagCharacters;
 app._resetThemeStock = () => { stockCache = { at: 0, data: null }; };
 app._catalog = catalog;

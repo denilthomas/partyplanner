@@ -3451,3 +3451,5 @@ body[data-stage="boarding"]:not([data-stage="home"]) .chat-open-btn {
 .theme-photo { display: block; aspect-ratio: 1 / 1; background: var(--surface-2); }
 .theme-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .theme-label { padding: 0 10px 10px; font-weight: 600; font-size: 0.92rem; }
+
+.fresh-tag { color: var(--accent, #b4562c); font-weight: 600; }

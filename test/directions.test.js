@@ -1,3 +1,5 @@
+// These cover live search; Remix and catalog-only are tested in catalog.test.js.
+process.env.CATALOG_ONLY = '0';
 // /api/directions: one sentence in → plan details + 3 looks with real products.
 // /api/moodboard with a chosen look keeps its name, palette and found pieces.
 process.env.ANTHROPIC_API_KEY = 'sk-test';

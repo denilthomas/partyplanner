@@ -273,3 +273,29 @@ test('themes: only stocked ones are offered; a typed one we lack shows the close
   assert.equal(lines.at(-1).type, 'done');
   assert.equal(serperCalls.length, 0, 'catalog only');
 });
+
+test('remix: a theme we do not carry borrows vetted basics by color; only themed pieces search live', async () => {
+  const c = app._catalog;
+  await c.upsert([
+    { store: 'Amazon', title: 'Red and white gingham tablecloth', price: 12, link: 'https://amazon.com/dp/GING1', image: 'https://img/g.jpg', item_type: 'tablecloth', zones: ['tabletop'], colors: ['red', 'white'], themes: ['cherry'], occasions: ['any'], seed_theme: 'cherry', status: 'approved', tagged: true },
+    { store: 'Amazon', title: 'Cherry print paper plates', price: 8, link: 'https://amazon.com/dp/CHP1', image: 'https://img/c.jpg', item_type: 'paper plates', zones: ['tabletop'], colors: ['red'], themes: ['cherry'], occasions: ['any'], seed_theme: 'cherry', status: 'approved', tagged: true },
+  ]);
+  const { isBasic } = require('../lib/catalog');
+  const [ging, cherry] = await Promise.all(['GING1', 'CHP1'].map(async (k) => (await c.list({ status: 'approved', limit: 500 })).find((p) => p.link.includes(k))));
+  assert.ok(isBasic(ging), 'a plain gingham cloth fits any theme');
+  assert.ok(!isBasic(cherry), 'cherry plates belong to cherry');
+  const ctx = { theme: 'farm animals', palette: ['#c0392b', '#ffffff'], occasion: 'Birthday', liveLeft: 1 };
+  const used = new Set();
+  const base = await app._board.findForPiece({ item_name: 'red gingham tablecloth', zone: 'tabletop', bucket: 'tableware', shot: 'detail', search_query: 'red gingham tablecloth' }, used, [], ctx, new Set());
+  assert.equal(base.name, 'Red and white gingham tablecloth');
+  assert.ok(base.basic && !base.fresh);
+  serperCalls.length = 0;
+  const themed = await app._board.findForPiece({ item_name: 'farm animals cake topper', bucket: 'tableware', shot: 'detail', search_query: 'farm animals cake topper' }, used, [], ctx, new Set());
+  assert.ok(serperCalls.length > 0, 'the themed piece searched live');
+  if (themed) assert.equal(themed.fresh, true);
+  assert.equal(ctx.liveLeft, 0);
+  serperCalls.length = 0;
+  const over = await app._board.findForPiece({ item_name: 'farm animals banner', bucket: 'decor', shot: 'detail', search_query: 'farm animals banner' }, used, [], ctx, new Set());
+  assert.equal(over, null, 'live budget spent: the slot shows the look colors');
+  assert.equal(serperCalls.length, 0);
+});

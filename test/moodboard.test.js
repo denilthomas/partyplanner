@@ -1,3 +1,5 @@
+// These cover live search; Remix and catalog-only are tested in catalog.test.js.
+process.env.CATALOG_ONLY = '0';
 // /api/moodboard: Claude plans pieces → Serper finds real listings, streamed
 // back as NDJSON. One Claude call only. Upstreams are stubbed via fetch.
 process.env.ANTHROPIC_API_KEY = 'sk-test';

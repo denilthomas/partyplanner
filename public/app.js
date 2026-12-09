@@ -1071,28 +1071,14 @@
     });
   }
 
-  // Typed: use our theme if we carry it; otherwise show the closest ones.
+  // Typed: our theme if we carry it (the server notes the ones we don't).
   async function typedTheme(text, a) {
     const mine = ++themeReq;
     let r = { match: null, closest: [] };
     try { r = await (await fetch(`/api/themes/match?${themeQuery(a, { q: text })}`)).json(); } catch { /* offline: take it as typed */ }
     if (mine !== themeReq) return;
-    if (r.match) return applyAnswer('theme', r.match.label);
-    if (!r.closest || !r.closest.length) return applyAnswer('theme', text); // nothing stocked to steer to
-    askBody.innerHTML = '';
-    $('#ask-title').textContent = `We don't have “${text}” yet`;
-    const p = document.createElement('p');
-    p.className = 'theme-empty';
-    p.textContent = 'We only show themes we\'ve hand-picked real products for. These are the closest:';
-    const cards = document.createElement('div');
-    cards.className = 'theme-cards';
-    r.closest.forEach((t) => cards.appendChild(themeCard(t, () => applyAnswer('theme', t.label))));
-    const help = document.createElement('button');
-    help.type = 'button';
-    help.className = 'btn btn-secondary help-pick';
-    help.textContent = 'Help me pick ✨';
-    help.addEventListener('click', () => applyAnswer('theme', 'help'));
-    askBody.append(p, cards, help);
+    // ours → our name for it; anything else → remixed from vetted basics plus a few fresh finds
+    return applyAnswer('theme', r.match ? r.match.label : text);
   }
 
   if (askNext) askNext.addEventListener('click', () => {
@@ -1503,7 +1489,7 @@
     tile.innerHTML = `
       <a class="board-img"${/^https?:\/\//i.test(prod.link || '') ? ` href="${escapeHtml(prod.link)}" target="_blank" rel="noopener"` : ''}>
         <img src="${escapeHtml(prod.thumbnail || '')}" alt="${escapeHtml(prod.title || p.item_name)}" loading="lazy">
-        <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${prod.price ? formatCurrency(prod.price) : 'See price'}</span>
+        <span class="board-store">${escapeHtml(prod.retailer || 'Store')} · ${prod.price ? formatCurrency(prod.price) : 'See price'}${prod.fresh ? ' · <span class="fresh-tag">Fresh find</span>' : ''}</span>
       </a>
       <div class="board-caption">${escapeHtml(prod.title || p.item_name)}</div>
       <button class="board-remove" aria-label="Remove from board">✕</button>

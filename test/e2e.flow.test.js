@@ -93,18 +93,17 @@ test('Help me pick: the month, what they are into, then theme cards; works for g
   await page.close();
 });
 
-test('a typed theme we carry is used; one we do not carry shows the closest ones', async () => {
+test('a typed theme: ours is used by its name; one we do not carry goes ahead as typed (remixed)', async () => {
   const { page, calls } = await h.openApp(browser, server.url);
   await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Baby shower').click());
   assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
   await page.type('#ask-body .ask-free input', 'farm animals');
   await h.tap(page, '#ask-body .ask-free button');
-  await page.waitForSelector('.theme-card');
-  assert.equal(await h.text(page, '#ask-title'), 'We don\'t have “farm animals” yet');
-  await page.$$eval('.theme-card', (els) => els[0].click());
+  await h.waitFor(page, () => document.querySelector('#ask-title').textContent !== 'Do you have a theme in mind?');
+  assert.ok(calls.some((c) => c.path === '/api/themes/match'), 'checked against what we carry (and noted)');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions');
-  assert.match(calls.find((c) => c.path === '/api/directions').body.text, /Theme: Dinosaurs\./);
+  assert.match(calls.find((c) => c.path === '/api/directions').body.text, /Theme: farm animals\./);
   await page.close();
 });
 
