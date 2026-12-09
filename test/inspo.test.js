@@ -106,3 +106,7 @@ test('Get this look: Claude reads the photo once; the look carries what it saw a
   await call('POST', `/api/inspo/${post.id}/look`, null, null);
   assert.equal(visionCalls.length, 1, 'read once, then kept');
 });
+
+test('a title with an apostrophe is read whole', () => {
+  assert.equal(fromHtml(`<meta property="og:title" content="She's the cherry on top"><meta property="og:image" content="/a.jpg">`, 'https://b.com/p').title, "She's the cherry on top");
+});

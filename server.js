@@ -1495,6 +1495,7 @@ app.post('/api/admin/inspo', admin, async (req, res) => {
     const post = await inspoLib.readPost(String(url || '').trim());
     if (!inspoLib.isBlog(post.url)) return res.status(400).json({ error: 'That looks like a store or social site, not a blog post' });
     const added = await catalog.addInspo([{ ...post, theme: inspoTheme(theme), status: 'approved', source: 'manual' }]);
+    if (!added) await catalog.refreshInspo(post); // pasted again: re-read its title and photo
     res.json({ ok: true, added, post });
   } catch (err) {
     res.status(400).json({ error: err.message });
