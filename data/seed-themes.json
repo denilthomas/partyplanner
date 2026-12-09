@@ -278,6 +278,18 @@
       ]
     },
     {
+      "theme": "trip around the sun",
+      "word": "first trip around the sun",
+      "occasions": [
+        "first birthday"
+      ],
+      "label": "One-derful trip around the sun",
+      "into": [
+        "space",
+        "sun"
+      ]
+    },
+    {
       "theme": "cherry",
       "word": "cherry",
       "occasions": [
