@@ -82,6 +82,14 @@ const FIXTURES = { LOOKS, EXTRA };
  *   routes: { '/api/x': (body, ctx) => ({ status?, json | ndjson: [lines], delay? }) } overrides
  *   storage: object to seed into localStorage('partyplanner')
  */
+// Stocked themes the app offers (the real list comes from the catalog).
+const THEMES = [
+  { theme: 'dinosaurs', label: 'Dinosaurs', photo: null },
+  { theme: 'cherry', label: 'Cherry on top', photo: null },
+  { theme: 'space', label: 'Outer space', photo: null },
+  { theme: 'spider-man', label: 'Spider-Man', photo: null },
+];
+
 async function openApp(browser, baseUrl, opts = {}) {
   const page = await browser.newPage();
   await page.setViewport({ width: 390, height: 844 });
@@ -94,6 +102,11 @@ async function openApp(browser, baseUrl, opts = {}) {
     '/api/directions': () => ({ ndjson: looksStream() }),
     '/api/moodboard': (body) => ({ ndjson: boardStream(body) }),
     '/api/chat': () => ({ json: { content: [{ type: 'text', text: 'ok' }] } }),
+    '/api/themes': () => ({ json: { themes: THEMES } }),
+    '/api/themes/match': (b, { query }) => {
+      const t = THEMES.find((x) => x.label.toLowerCase() === String(query.q || '').toLowerCase());
+      return { json: t ? { match: t } : { match: null, closest: THEMES.slice(0, 2) } };
+    },
   };
   const routes = { ...defaults, ...(opts.routes || {}) };
 
@@ -106,7 +119,7 @@ async function openApp(browser, baseUrl, opts = {}) {
     let body = {};
     try { body = JSON.parse(req.postData() || '{}'); } catch {}
     calls.push({ path: u.pathname, body });
-    const r = await handler(body, { calls });
+    const r = await handler(body, { calls, query: Object.fromEntries(u.searchParams) });
     if (r.delay) await new Promise((res) => setTimeout(res, r.delay));
     if (r.ndjson) return req.respond({ status: r.status || 200, contentType: 'application/x-ndjson', body: r.ndjson.map((l) => JSON.stringify(l)).join('\n') + '\n' });
     req.respond({ status: r.status || 200, contentType: 'application/json', body: JSON.stringify(r.json) });
@@ -175,7 +188,7 @@ async function startLooks(page, occasion = 'Retirement', { typed = false } = {})
 
 // Tap Skip through any quick questions until the looks start loading.
 async function skipQuestions(page) {
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     const s = await page.evaluate(() => document.body.dataset.stage);
     if (s !== 'asking') return;
     await page.$eval('#ask-skip', (b) => b.click());
@@ -201,4 +214,4 @@ async function launch() {
   return puppeteer.launch({ headless: true, executablePath: findChrome(), args: ['--no-sandbox'] });
 }
 
-module.exports = { startServer, openApp, launch, ready, stage, visible, text, startLooks, skipQuestions, pickLook, reachCart, waitFor, tap, hitTarget, looksStream, boardStream, FIXTURES, PX };
+module.exports = { THEMES, startServer, openApp, launch, ready, stage, visible, text, startLooks, skipQuestions, pickLook, reachCart, waitFor, tap, hitTarget, looksStream, boardStream, FIXTURES, PX };

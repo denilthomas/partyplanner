@@ -1,5 +1,5 @@
 {
-  "_about": "The first themes stocked in the catalog. word = what goes in searches; occasions = which parties its items fit. Edit freely; re-running the seed only adds new items.",
+  "_about": "The first themes stocked in the catalog. word = what goes in searches; occasions = which parties its items fit. Edit freely; re-running the seed only adds new items. label = what people see; seasons = when it fits best (none = any time); into = interests it suits (Help me pick).",
   "themes": [
     {
       "theme": "superheroes",
@@ -7,7 +7,13 @@
       "occasions": [
         "birthday"
       ],
-      "_note": "Generic heroes (capes, masks, comic bursts) for 'A mix of heroes' and 'Our own hero'. Named heroes have their own themes below."
+      "_note": "Generic heroes (capes, masks, comic bursts) for 'A mix of heroes' and 'Our own hero'. Named heroes have their own themes below.",
+      "label": "Superheroes",
+      "into": [
+        "superhero",
+        "hero"
+      ],
+      "kids": true
     },
     {
       "theme": "spider-man",
@@ -16,7 +22,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Spider-Man",
+      "into": [
+        "spider-man",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "batman",
@@ -25,7 +37,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Batman",
+      "into": [
+        "batman",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "avengers",
@@ -34,7 +52,16 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Avengers",
+      "into": [
+        "avenger",
+        "superhero",
+        "iron man",
+        "hulk",
+        "captain america"
+      ],
+      "kids": true
     },
     {
       "theme": "iron man",
@@ -43,7 +70,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Iron Man",
+      "into": [
+        "iron man",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "captain america",
@@ -52,7 +85,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Captain America",
+      "into": [
+        "captain america",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "wonder woman",
@@ -61,7 +100,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Wonder Woman",
+      "into": [
+        "wonder woman",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "hulk",
@@ -70,7 +115,13 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Hulk",
+      "into": [
+        "hulk",
+        "superhero"
+      ],
+      "kids": true
     },
     {
       "theme": "transformers",
@@ -79,14 +130,26 @@
         "birthday"
       ],
       "licensed": true,
-      "character": true
+      "character": true,
+      "label": "Transformers",
+      "into": [
+        "transformer",
+        "robot",
+        "trucks"
+      ],
+      "kids": true
     },
     {
       "theme": "dinosaurs",
       "word": "dinosaur",
       "occasions": [
         "birthday"
-      ]
+      ],
+      "label": "Dinosaurs",
+      "into": [
+        "dinosaur"
+      ],
+      "kids": true
     },
     {
       "theme": "bluey",
@@ -94,7 +157,13 @@
       "occasions": [
         "birthday"
       ],
-      "licensed": true
+      "licensed": true,
+      "label": "Bluey",
+      "into": [
+        "bluey",
+        "animal"
+      ],
+      "kids": true
     },
     {
       "theme": "paw patrol",
@@ -102,41 +171,77 @@
       "occasions": [
         "birthday"
       ],
-      "licensed": true
+      "licensed": true,
+      "label": "Paw Patrol",
+      "into": [
+        "paw patrol",
+        "animal",
+        "dog"
+      ],
+      "kids": true
     },
     {
       "theme": "princess",
       "word": "princess",
       "occasions": [
         "birthday"
-      ]
+      ],
+      "label": "Princess",
+      "into": [
+        "princess",
+        "frozen"
+      ],
+      "kids": true
     },
     {
       "theme": "unicorns",
       "word": "unicorn",
       "occasions": [
         "birthday"
-      ]
+      ],
+      "label": "Unicorns",
+      "into": [
+        "unicorn",
+        "mermaid",
+        "princess"
+      ],
+      "kids": true
     },
     {
       "theme": "space",
       "word": "outer space",
       "occasions": [
         "birthday"
-      ]
+      ],
+      "label": "Outer space",
+      "into": [
+        "space"
+      ],
+      "kids": true
     },
     {
       "theme": "trucks",
       "word": "construction truck",
       "occasions": [
         "birthday"
-      ]
+      ],
+      "label": "Trucks & diggers",
+      "into": [
+        "truck",
+        "car",
+        "transformer"
+      ],
+      "kids": true
     },
     {
       "theme": "spring first birthday",
       "word": "floral one",
       "occasions": [
         "first birthday"
+      ],
+      "label": "Spring blooms",
+      "seasons": [
+        "spring"
       ]
     },
     {
@@ -144,6 +249,10 @@
       "word": "sunshine one",
       "occasions": [
         "first birthday"
+      ],
+      "label": "Sunshine",
+      "seasons": [
+        "summer"
       ]
     },
     {
@@ -151,6 +260,10 @@
       "word": "pumpkin one",
       "occasions": [
         "first birthday"
+      ],
+      "label": "Little pumpkin",
+      "seasons": [
+        "fall"
       ]
     },
     {
@@ -158,6 +271,10 @@
       "word": "winter onederland",
       "occasions": [
         "first birthday"
+      ],
+      "label": "Winter onederland",
+      "seasons": [
+        "winter"
       ]
     },
     {
@@ -165,7 +282,16 @@
       "word": "cherry",
       "occasions": [
         "baby shower",
-        "birthday"
+        "birthday",
+        "first birthday"
+      ],
+      "label": "Cherry on top",
+      "seasons": [
+        "spring",
+        "summer"
+      ],
+      "into": [
+        "fruit"
       ]
     },
     {
@@ -173,6 +299,10 @@
       "word": "little pumpkin",
       "occasions": [
         "baby shower"
+      ],
+      "label": "Little pumpkin",
+      "seasons": [
+        "fall"
       ]
     },
     {
@@ -181,6 +311,13 @@
       "occasions": [
         "baby shower",
         "first birthday"
+      ],
+      "label": "Some bunny",
+      "seasons": [
+        "spring"
+      ],
+      "into": [
+        "animal"
       ]
     },
     {
@@ -189,13 +326,27 @@
       "occasions": [
         "baby shower",
         "any"
+      ],
+      "label": "Boho",
+      "into": [
+        "travel",
+        "gardening"
       ]
     },
     {
       "theme": "little cutie",
       "word": "little cutie clementine",
       "occasions": [
-        "baby shower"
+        "baby shower",
+        "first birthday"
+      ],
+      "label": "Little cutie",
+      "seasons": [
+        "winter",
+        "spring"
+      ],
+      "into": [
+        "fruit"
       ]
     },
     {
@@ -204,6 +355,11 @@
       "occasions": [
         "retirement",
         "birthday"
+      ],
+      "label": "Golf",
+      "into": [
+        "golf",
+        "sport"
       ]
     },
     {
@@ -211,6 +367,12 @@
       "word": "black and gold",
       "occasions": [
         "birthday"
+      ],
+      "label": "Black & gold",
+      "into": [
+        "wine & food",
+        "music",
+        "movie"
       ]
     },
     {
@@ -218,6 +380,10 @@
       "word": "Diwali",
       "occasions": [
         "diwali"
+      ],
+      "label": "Diwali",
+      "seasons": [
+        "fall"
       ]
     },
     {
@@ -225,6 +391,13 @@
       "word": "boho floral",
       "occasions": [
         "any"
+      ],
+      "label": "Boho spring",
+      "seasons": [
+        "spring"
+      ],
+      "into": [
+        "gardening"
       ]
     },
     {
@@ -232,6 +405,11 @@
       "word": "graduation",
       "occasions": [
         "graduation"
+      ],
+      "label": "Graduation",
+      "seasons": [
+        "spring",
+        "summer"
       ]
     }
   ],

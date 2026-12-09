@@ -28,6 +28,9 @@ test('home asks one thing: what are we celebrating (one line + occasion chips, n
   await page.close();
 });
 
+const chipFor = (page, label) => page.waitForFunction((l) => [...document.querySelectorAll('#ask-body .pp-chip')].some((b) => b.textContent === l), {}, label)
+  .then(() => page.evaluate((l) => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === l).click(), label));
+
 test('an occasion chip asks a few quick questions, then shows 3 looks built from the answers', async () => {
   const { page, calls, errors } = await h.openApp(browser, server.url, {
     routes: { '/api/directions': () => ({ delay: 300, ndjson: h.looksStream({ eventType: 'Birthday' }) }) },
@@ -36,10 +39,9 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
   assert.equal(await h.stage(page), 'asking');
   assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
   assert.equal(await h.text(page, '#ask-progress'), '1 of 4');
-  const pick = (label) => page.evaluate((l) => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === l).click(), label);
-  await pick('Kid (5–12)');
-  assert.equal(await h.text(page, '#ask-title'), 'What are they into right now?');
-  await pick('Dinosaurs');
+  await chipFor(page, 'Kid (5–12)');
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
+  await chipFor(page, 'Dinosaurs'); // a theme we've stocked
   assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
   await page.type('#ask-body input[data-k="name"]', 'Leo');
   await page.type('#ask-body input[data-k="age"]', '6');
@@ -51,7 +53,7 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
 
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));
   assert.equal(calls.find((c) => c.path === '/api/directions').body.text,
-    "Birthday for Leo, turning 6. Into: Dinosaurs. Backyard / outdoors. About 25 people.");
+    "Birthday for Leo, turning 6. Theme: Dinosaurs. Backyard / outdoors. About 25 people.");
   const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('partyplanner')).partyPlan);
   assert.deepEqual([plan.eventType, plan.honoreeName, plan.honoreeAge, plan.guestCount, plan.setting, plan.themePreference], ['Birthday', 'Leo', 6, 25, 'outdoor', 'Dinosaurs']);
   const chips = await page.$$eval('#because .because-chip', (els) => els.map((e) => e.textContent));
@@ -61,18 +63,59 @@ test('an occasion chip asks a few quick questions, then shows 3 looks built from
   await page.close();
 });
 
+test('Help me pick: the month, what they are into, then theme cards; works for grown-ups too', async () => {
+  const { page, calls, errors } = await h.openApp(browser, server.url);
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Birthday').click());
+  await chipFor(page, 'Grown-up');
+  await h.tap(page, '.help-pick');
+  assert.equal(await h.text(page, '#ask-title'), 'When is the party?');
+  const months = await page.$$eval('#ask-body .pp-chip', (els) => els.map((e) => e.textContent));
+  assert.equal(months.length, 13, 'the next 12 months, then not sure');
+  await chipFor(page, months[2]);
+  assert.equal(await h.text(page, '#ask-title'), 'What are they into?');
+  await chipFor(page, 'Golf');
+  assert.equal(await h.text(page, '#ask-title'), 'Themes that fit');
+  const themesCall = calls.filter((c) => c.path === '/api/themes').at(-1);
+  assert.ok(themesCall, 'cards come from the stocked themes');
+  await page.waitForSelector('.theme-card');
+  await page.$$eval('.theme-card', (els) => els[1].click());
+  assert.equal(await h.text(page, '#ask-title'), "Who's the star?");
+  await h.skipQuestions(page);
+  await h.waitFor(page, () => document.body.dataset.stage === 'directions');
+  const text = calls.find((c) => c.path === '/api/directions').body.text;
+  assert.match(text, /Theme: Cherry on top\. Into: Golf\. In [A-Z][a-z]+\./);
+  const plan = await page.evaluate(() => JSON.parse(localStorage.getItem('partyplanner')).partyPlan);
+  assert.match(plan.partyDate, /^\d{4}-\d{2}-15$/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('a typed theme we carry is used; one we do not carry shows the closest ones', async () => {
+  const { page, calls } = await h.openApp(browser, server.url);
+  await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Baby shower').click());
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
+  await page.type('#ask-body .ask-free input', 'farm animals');
+  await h.tap(page, '#ask-body .ask-free button');
+  await page.waitForSelector('.theme-card');
+  assert.equal(await h.text(page, '#ask-title'), 'We don\'t have “farm animals” yet');
+  await page.$$eval('.theme-card', (els) => els[0].click());
+  await h.skipQuestions(page);
+  await h.waitFor(page, () => document.body.dataset.stage === 'directions');
+  assert.match(calls.find((c) => c.path === '/api/directions').body.text, /Theme: Dinosaurs\./);
+  await page.close();
+});
+
 test('every question can be skipped, and Back goes to the previous question', async () => {
   const { page, calls } = await h.openApp(browser, server.url);
   await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === 'Birthday').click());
   assert.equal(await h.text(page, '#ask-title'), "Who's it for?");
   assert.equal(await page.$eval('#ask-body .pp-chip', (b) => b.textContent), 'Turning 1 🎂', '1st birthdays first');
   await page.evaluate(() => document.querySelector('#ask-body .pp-chip').click());
-  assert.equal(await h.text(page, '#ask-title'), 'What feel are you going for?', 'turning 1: the feel, not interests');
-  await page.evaluate(() => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === 'Soft & pastel').click());
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
+  await chipFor(page, 'Cherry on top');
   assert.equal(await h.text(page, '#ask-title'), "What's the little one's name?");
   await h.tap(page, '#ask-back');
-  assert.equal(await h.text(page, '#ask-title'), 'What feel are you going for?');
-  assert.equal(await page.$eval('#ask-body .pp-chip.active', (b) => b.textContent), 'Soft & pastel', 'your answer is remembered');
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions');
   assert.equal(calls.find((c) => c.path === '/api/directions').body.text, 'Birthday, turning 1.');
@@ -82,18 +125,17 @@ test('every question can be skipped, and Back goes to the previous question', as
 test('a "Because you said" chip asks just that question again and refreshes the looks', async () => {
   const { page, calls } = await h.openApp(browser, server.url);
   await page.evaluate(() => [...document.querySelectorAll('#home-occasions .pp-chip')].find((b) => b.textContent === "Birthday").click());
-  const pick = (label) => page.evaluate((l) => [...document.querySelectorAll('#ask-body .pp-chip')].find((b) => b.textContent === l).click(), label);
-  await pick('Kid (5–12)');
-  await pick('Dinosaurs');
+  await chipFor(page, 'Kid (5–12)');
+  await chipFor(page, 'Dinosaurs');
   await h.skipQuestions(page);
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));
   await page.$$eval('#because .because-chip', (bs) => bs.find((b) => b.textContent.startsWith('Dinosaurs')).click());
   assert.equal(await h.stage(page), 'asking');
-  assert.equal(await h.text(page, '#ask-title'), 'What are they into right now?');
+  assert.equal(await h.text(page, '#ask-title'), 'Do you have a theme in mind?');
   assert.equal(await h.text(page, '#ask-progress'), 'Change your answer');
-  await pick('Space');
+  await chipFor(page, 'Outer space');
   await h.waitFor(page, () => document.body.dataset.stage === 'directions' && !document.querySelector('.look-card .board-skel'));
-  assert.match(calls.filter((c) => c.path === '/api/directions').at(-1).body.text, /Into: Space\./);
+  assert.match(calls.filter((c) => c.path === '/api/directions').at(-1).body.text, /Theme: Outer space\./);
   assert.equal(calls.filter((c) => c.path === '/api/directions').length, 2, 'only the one question was asked again');
   await page.close();
 });

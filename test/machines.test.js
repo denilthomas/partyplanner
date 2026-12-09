@@ -230,8 +230,12 @@ test('parties: a party left at Home reopens at its furthest step', () => {
 test('superheroes: asks which one; the hero becomes the theme', () => {
   let a = M.startAnswers('Birthday');
   a = M.answer(a, 'who', 'kid');
+  assert.equal(M.questionsFor(a)[0], 'theme', 'a theme first: one we carry, typed, or Help me pick');
+  a = M.answer(M.answer(a, 'theme', 'help'), 'when', 3);
+  assert.equal(M.questionsFor(a)[0], 'into');
   a = M.answer(a, 'into', 'Superheroes');
   assert.equal(M.questionsFor(a)[0], 'which');
+  assert.equal(M.questionsFor(M.answer(a, 'which', 'Batman'))[0], 'pick', 'then theme cards');
   assert.equal(M.questionFor('which', a).title, 'Any superhero in particular?');
   const spidey = M.answer(a, 'which', 'Spider-Man');
   assert.match(M.describeAnswers(spidey), /Into: Superheroes, especially Spider-Man\./);
@@ -240,5 +244,5 @@ test('superheroes: asks which one; the hero becomes the theme', () => {
   const own = M.answer(a, 'which', 'own');
   assert.match(M.describeAnswers(own), /no licensed characters/);
   assert.equal(M.planFromAnswers(own).themePreference, 'Superheroes');
-  assert.ok(!M.questionsFor(M.answer(M.answer(M.startAnswers('Birthday'), 'who', 'kid'), 'into', 'Dinosaurs')).includes('which'), 'only for families of characters');
+  assert.ok(!M.questionsFor(M.answer(a, 'into', 'Dinosaurs')).includes('which'), 'only for families of characters');
 });

@@ -180,19 +180,19 @@
         .map((l) => ({ label: l, value: l })).concat([{ label: 'Not sure, surprise me', value: 'surprise' }]),
       free: 'Something else…',
     },
-    feel: {
-      title: 'What feel are you going for?',
-      options: [
-        { label: 'Elegant & classy', value: 'elegant and classy' },
-        { label: 'Fun & colorful', value: 'fun and colorful' },
-        { label: 'Soft & pastel', value: 'soft pastel' },
-        { label: 'Rustic & cozy', value: 'rustic and cozy' },
-        { label: 'Modern & simple', value: 'modern and simple' },
-        { label: 'Traditional / cultural', value: 'traditional or cultural' },
-        { label: 'Not sure, surprise me', value: 'surprise' },
-      ],
+    // A theme we carry (chips filled in by the app from what's stocked), typed, or Help me pick.
+    theme: { title: 'Do you have a theme in mind?', themes: true, free: 'Type a theme, e.g. cherry, Bluey, boho' },
+    when: {
+      title: 'When is the party?',
+      months: true, // the next 12 months, filled in by monthOptions()
+    },
+    intoAdult: {
+      title: 'What are they into?',
+      options: ['Golf', 'Sports', 'Travel', 'Music', 'Gardening', 'Wine & food', 'Movies']
+        .map((l) => ({ label: l, value: l })).concat([{ label: 'Not sure', value: 'surprise' }]),
       free: 'Something else…',
     },
+    pick: { title: 'Themes that fit', themes: true, cards: true },
     star: { title: "Who's the star?", form: ['name', 'age'] },
     where: {
       title: 'Where, and about how many?',
@@ -222,25 +222,58 @@
       free: 'Someone else…',
     },
   };
-  const questionFor = (key, a = {}) => (key === 'which' ? WHICH[a.into] : QUESTIONS[key]);
+  const grownUp = (a) => a.who === 'adult' || (!a.who && !/kid|child/i.test(a.occasion || ''));
+  const questionFor = (key, a = {}) => {
+    if (key === 'which') return WHICH[a.into];
+    if (key === 'into') return grownUp(a) ? QUESTIONS.intoAdult : QUESTIONS.into;
+    if (key === 'when') return { ...QUESTIONS.when, options: monthOptions() };
+    return QUESTIONS[key];
+  };
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const chosenTheme = (a) => (real(a.theme) && a.theme !== 'help' ? a.theme : null);
 
   const isBirthday = (a) => /birthday/i.test(a.occasion || '');
   const answered = (a, k) => a[k] != null && a[k] !== '';
 
   // The questions still to ask, in order.
+  //   who (birthdays) → theme: one we carry, typed, or "Help me pick" →
+  //   when → what they're into (birthdays past 1) → which hero → theme cards
+  //   → name & age → where & how many
   function questionsFor(a) {
     const q = [];
     const bday = isBirthday(a);
-    if (bday && !answered(a, 'who')) q.push('who');
-    // Turning 1 is about the parents' taste (and the season), not interests.
-    const childish = bday && ['little', 'kid', 'teen'].includes(a.who) && a.age !== 1;
-    if (childish && !answered(a, 'into')) q.push('into');
-    if (childish && WHICH[a.into] && !answered(a, 'which')) q.push('which');
-    if (!childish && !answered(a, 'feel') && !(bday && !answered(a, 'who'))) q.push('feel');
+    if (bday && !answered(a, 'who')) { q.push('who', 'theme'); return q.concat(rest(a, bday)); }
+    if (!answered(a, 'theme')) q.push('theme');
+    else if (a.theme === 'help') {
+      if (!answered(a, 'when')) q.push('when');
+      if (bday && a.who !== 'one' && a.age !== 1 && !answered(a, 'into')) q.push('into');
+      if (WHICH[a.into] && !answered(a, 'which')) q.push('which');
+      q.push('pick');
+    }
+    return q.concat(rest(a, bday));
+  }
+  function rest(a, bday) {
+    const q = [];
     const named = bday || /retire|graduat|anniversar/i.test(a.occasion || '');
     if (named && !answered(a, 'name') && !answered(a, 'star')) q.push('star');
     if (!answered(a, 'where') && !answered(a, 'size')) q.push('where');
     return q;
+  }
+
+  // The next 12 months, starting this one: [{ label: 'Dec', value: 12 }, …]
+  function monthOptions(today = new Date()) {
+    const names = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const out = [];
+    for (let k = 0; k < 12; k++) { const m = (today.getMonth() + k) % 12; out.push({ label: names[m], value: m + 1 }); }
+    return out.concat([{ label: 'Not sure yet', value: 'surprise' }]);
+  }
+
+  // The 15th of the next time that month comes round, as YYYY-MM-DD.
+  function dateOfMonth(month, today = new Date()) {
+    const m = parseInt(month, 10);
+    if (!(m >= 1 && m <= 12)) return null;
+    const y = today.getFullYear() + (m - 1 < today.getMonth() ? 1 : 0);
+    return `${y}-${String(m).padStart(2, '0')}-15`;
   }
 
   // Apply one answer; 'skip' records that the question was seen.
@@ -248,6 +281,7 @@
     const next = { ...a };
     if (key === 'star') { Object.assign(next, { star: 'done' }, value || {}); return next; }
     if (key === 'where') { Object.assign(next, value || { where: 'skip', size: 'skip' }); if (!answered(next, 'where')) next.where = 'skip'; return next; }
+    if (key === 'pick') { next.theme = value == null ? 'skip' : value; return next; }
     next[key] = value == null ? 'skip' : value;
     if (key === 'who' && value === 'one') next.age = 1;
     return next;
@@ -275,7 +309,9 @@
     if (real(a.age)) head += `, turning ${a.age}`;
     else if (real(a.who)) head += ` (${WHO_WORDS[a.who]})`;
     parts.push(head);
+    if (chosenTheme(a)) parts.push(`Theme: ${chosenTheme(a)}`);
     if (real(a.into)) parts.push(`Into: ${a.into}${whichWords(a)}`);
+    if (real(a.when) && MONTH_NAMES[a.when - 1]) parts.push(`In ${MONTH_NAMES[a.when - 1]}`);
     if (real(a.feel)) parts.push(`Feel: ${a.feel}`);
     if (real(a.where)) parts.push({ indoor: 'At home, indoors', outdoor: 'Backyard / outdoors', venue: 'At a venue' }[a.where] || a.where);
     if (real(a.size)) parts.push(`About ${a.size} people`);
@@ -290,8 +326,10 @@
     if (real(a.age)) p.honoreeAge = parseInt(a.age, 10) || null;
     if (real(a.size)) p.guestCount = parseInt(a.size, 10) || null;
     if (a.where === 'indoor' || a.where === 'outdoor') p.setting = a.where;
-    if (real(a.into)) p.themePreference = real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into;
+    if (chosenTheme(a)) p.themePreference = chosenTheme(a);
+    else if (real(a.into)) p.themePreference = real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into;
     else if (real(a.feel)) p.themePreference = a.feel;
+    if (real(a.when) && dateOfMonth(a.when)) p.partyDate = dateOfMonth(a.when);
     return p;
   }
 
@@ -302,7 +340,9 @@
     if (real(a.age)) out.push({ key: 'star', label: `${real(a.name) ? a.name + ', ' : ''}turning ${a.age}` });
     else if (real(a.name)) out.push({ key: 'star', label: a.name });
     if (real(a.who) && !real(a.age)) out.push({ key: 'who', label: WHO_WORDS[a.who] });
-    if (real(a.into)) out.push({ key: 'into', label: real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into });
+    if (chosenTheme(a)) out.push({ key: 'theme', label: chosenTheme(a) });
+    else if (real(a.into)) out.push({ key: 'into', label: real(a.which) && !['mix', 'own'].includes(a.which) ? a.which : a.into });
+    if (real(a.when) && MONTH_NAMES[a.when - 1]) out.push({ key: 'theme', label: MONTH_NAMES[a.when - 1] });
     if (real(a.feel)) out.push({ key: 'feel', label: a.feel });
     if (real(a.where)) out.push({ key: 'where', label: { indoor: 'indoors', outdoor: 'outdoors', venue: 'at a venue' }[a.where] || a.where });
     if (real(a.size)) out.push({ key: 'where', label: `~${a.size} people` });
@@ -584,7 +624,7 @@
 
   return {
     createMachine,
-    QUESTIONS, WHICH, questionFor, questionsFor, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
+    QUESTIONS, WHICH, questionFor, questionsFor, monthOptions, dateOfMonth, chosenTheme, answer, startAnswers, describeAnswers, planFromAnswers, answerChips,
     PARTY_FIELDS, emptyParty, partyHasContent, snapshotParty, upsertParty, partyTitle, partyStatus,
     JOURNEY, STAGE_SURFACE, STAGE_DESCRIPTION, resumeStage, createJourney,
     emptyPlan, themeLabel, themeRequest, planReadiness, applyPlanUpdate,

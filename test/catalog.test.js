@@ -174,6 +174,7 @@ test('review: keep one, cut one, fix tags, keep the rest in bulk', async () => {
 
 // ---------- looks ----------
 test('looks come from the catalog first; only gaps search, and their finds wait for review', async () => {
+  process.env.CATALOG_ONLY = '0'; // live search for gaps (the old way; curated themes now stay in the catalog)
   // nothing kept for favors: that piece is a gap
   const kept = (await call('GET', '/api/admin/products?status=approved&limit=200')).json.products;
   await call('POST', '/api/admin/products', { ids: kept.filter((p) => p.zones.includes('favors')).map((p) => p.id), status: 'cut' });
@@ -194,6 +195,7 @@ test('looks come from the catalog first; only gaps search, and their finds wait 
   const gaps = (await call('GET', '/api/admin/products?status=pending')).json.products.filter((p) => p.source === 'gap');
   assert.ok(gaps.length > 0, 'gap finds are kept for review');
   assert.ok(gaps.every((p) => p.themes.includes('cherry')));
+  delete process.env.CATALOG_ONLY;
 });
 
 test('no theme word, no catalog guess: the catalog is skipped', async () => {
@@ -243,4 +245,31 @@ test('characters: a Spider-Man party never gets Batman; old items gain their cha
   const bat = (await c.find({ ...want, themes: ['superhero', 'batman'], character: 'batman' })).map((p) => p.title);
   assert.ok(!bat.includes('Spiderman balloon arch kit') && bat.includes('Batman balloon arch kit'));
   assert.equal((await c.list({ status: null, theme: 'spider-man' })).length, 1, 'shows under Spider-Man on the review page');
+});
+
+test('themes: only stocked ones are offered; a typed one we lack shows the closest and is noted', async () => {
+  const c = app._catalog;
+  const dinos = Array.from({ length: 9 }, (_, k) => ({ store: 'Etsy', title: `Dino piece ${k}`, price: 5 + k, link: `https://etsy.com/listing/dino${k}`, image: `https://img/d${k}.jpg`,
+    zones: [['statement', 'dessert', 'tabletop', 'accent', 'favors', 'honoree'][k % 6]], themes: ['dinosaurs'], occasions: ['birthday'], seed_theme: 'dinosaurs', status: 'approved', tagged: true }));
+  await c.upsert(dinos);
+  app._resetThemeStock();
+  const kid = (await call('GET', '/api/themes?occasion=Birthday&who=kid', null, null)).json.themes;
+  assert.ok(kid.some((t) => t.label === 'Dinosaurs' && t.photo), 'stocked, with a photo');
+  assert.ok(!kid.some((t) => t.label === 'Spider-Man'), 'not stocked yet, not offered');
+  const adult = (await call('GET', '/api/themes?occasion=Birthday&who=adult', null, null)).json.themes;
+  assert.ok(!adult.some((t) => t.label === 'Dinosaurs'), "kids' themes stay off grown-up parties");
+  const hit = (await call('GET', '/api/themes/match?q=dino&occasion=Birthday&who=kid', null, null)).json;
+  assert.equal(hit.match.label, 'Dinosaurs');
+  const miss = (await call('GET', '/api/themes/match?q=farm%20animals&occasion=Birthday&who=kid', null, null)).json;
+  assert.equal(miss.match, null);
+  assert.ok(miss.closest.some((t) => t.label === 'Dinosaurs'));
+  await new Promise((r) => setTimeout(r, 20));
+  const asks = (await call('GET', '/api/admin/requests')).json.requests;
+  assert.ok(asks.some((r) => r.q === 'farm animal' && r.n >= 1), 'the ask is noted for stocking');
+
+  // a stocked theme stays in the catalog: no live searches
+  serperCalls.length = 0;
+  const { lines } = await call('POST', '/api/directions', { text: 'Birthday for a kid turning 6. Theme: Dinosaurs.', plan: { eventType: 'Birthday', honoreeAge: 6, themePreference: 'Dinosaurs' } }, null);
+  assert.equal(lines.at(-1).type, 'done');
+  assert.equal(serperCalls.length, 0, 'catalog only');
 });

@@ -7,6 +7,7 @@ const { searchProducts, searchKits, findListing, isSearchLink, titleOverlap, loo
 const { parsePartialJson } = require('./lib/partial-json');
 const { candidates: nameCandidates } = require('./lib/names');
 const { characterOf, charactersIn } = require('./lib/characters');
+const { matchTheme, rankThemes, MIN_ITEMS, THEMES } = require('./lib/themes');
 const { createCatalog, productKey } = require('./lib/catalog');
 const { readLink, linksIn } = require('./lib/picks');
 const { runSeed, SEED, tagBatch } = require('./lib/seed');
@@ -780,7 +781,7 @@ const STYLE_OF_ROLE = { classic: ['classic', 'playful'], twist: ['rustic', 'boho
 async function catalogPick(piece, ctx = {}, usedKeys = new Set()) {
   try {
     await ready();
-    const themes = [ctx.theme, cleanMotif(ctx.licensed)].filter(Boolean);
+    const themes = [ctx.theme, cleanMotif(ctx.licensed), ctx.stockTheme].filter(Boolean);
     if (!themes.length) return null; // without a theme the catalog can't tell what fits
     const found = await catalog.find({
       zone: zoneOf(piece), themes, occasion: ctx.occasion, item: piece.item_name,
@@ -809,10 +810,12 @@ function saveGap(piece, c, ctx = {}) {
   }])).catch((err) => console.error('[catalog] could not save gap find:', err.message));
 }
 
-// Catalog first, then live search.
+// Catalog first, then live search. A curated theme we've stocked stays in
+// the catalog: an empty slot shows the look's colors instead of a guess.
 async function findForPiece(piece, used, misses, ctx, usedKeys) {
   const hit = await catalogPick(piece, ctx, usedKeys);
   if (hit) { claim(hit, used); return hit; }
+  if (process.env.CATALOG_ONLY !== '0' && ctx && ctx.stockTheme && await isStocked(ctx.stockTheme)) return null;
   const c = await findBoardProduct(piece, used, misses, ctx);
   saveGap(piece, c, ctx);
   return c;
@@ -829,6 +832,7 @@ function fitContext(plan = {}, look = {}) {
     palette: look.palette || [],
     licensed: plan.themePreference || null,
     theme: cleanMotif(look.signature_motif) || cleanMotif(plan.themePreference) || '',
+    stockTheme: (matchTheme(plan.themePreference) || {}).theme || null, // one of our curated themes
   };
 }
 
@@ -1273,6 +1277,33 @@ app.post('/api/directions', async (req, res) => {
 // ══════════════════════════════════════
 const catalog = createCatalog();
 let catalogReady = null;
+
+// Kept items per theme, and a photo for its card. Cached a minute.
+let stockCache = { at: 0, data: null };
+async function themeStock() {
+  if (stockCache.data && Date.now() - stockCache.at < 60000) return stockCache.data;
+  await ready();
+  const stats = await catalog.stats();
+  const out = {};
+  for (const t of THEMES) {
+    const approved = (stats.themes[t.key] || {}).approved || 0;
+    out[t.key] = { approved, photo: null };
+    if (approved >= MIN_ITEMS) {
+      const rows = await catalog.list({ status: 'approved', theme: t.theme, limit: 60 });
+      const best = rows.find((p) => p.zones.includes('statement') && p.photo_kind === 'scene') || rows.find((p) => p.zones.includes('statement')) || rows[0];
+      out[t.key].photo = best ? best.image : null;
+    }
+  }
+  stockCache = { at: Date.now(), data: out };
+  return out;
+}
+async function isStocked(theme) {
+  try {
+    const t = matchTheme(theme);
+    return !!t && ((await themeStock())[t.key] || {}).approved >= MIN_ITEMS;
+  } catch { return false; }
+}
+
 const ready = () => (catalogReady = catalogReady || catalog.init()
   .then(() => { retagCharacters(catalog).catch((err) => console.error('[catalog] character retag failed:', err.message)); })
   .catch((err) => { catalogReady = null; throw err; }));
@@ -1298,6 +1329,33 @@ async function retagCharacters(cat) {
 }
 const seedJob = { running: false };
 
+// Themes people can pick for this party, best fit first.
+app.get('/api/themes', async (req, res) => {
+  try {
+    const { occasion, who, month, into } = req.query;
+    res.json({ themes: rankThemes({ occasion, who, month, into, stock: await themeStock() }) });
+  } catch (err) {
+    console.error('[themes]', err.message);
+    res.json({ themes: [] });
+  }
+});
+
+// What someone typed: one of our stocked themes, or the closest ones (and we
+// note the ask, so the most-wanted themes get stocked next).
+app.get('/api/themes/match', async (req, res) => {
+  const { q, occasion, who, month } = req.query;
+  try {
+    const stock = await themeStock();
+    const t = matchTheme(q);
+    if (t && (stock[t.key] || {}).approved >= MIN_ITEMS) return res.json({ match: { theme: t.theme, label: t.label } });
+    if (q) catalog.logRequest({ q: String(q).slice(0, 80), occasion: occasion || null }).catch((err) => console.error('[themes] could not note request:', err.message));
+    res.json({ match: null, closest: rankThemes({ occasion, who, month, into: q, stock, limit: 4 }) });
+  } catch (err) {
+    console.error('[themes] match failed:', err.message);
+    res.json({ match: null, closest: [] });
+  }
+});
+
 function admin(req, res, next) {
   const want = process.env.ADMIN_TOKEN;
   if (!want) return res.status(503).json({ error: 'Set ADMIN_TOKEN on the server to use the review page' });
@@ -1307,8 +1365,10 @@ function admin(req, res, next) {
 
 app.get('/review', (req, res) => res.sendFile(path.join(__dirname, 'public', 'review.html')));
 
+app.get('/api/admin/requests', admin, async (req, res) => res.json({ requests: await catalog.requests() }));
+
 app.get('/api/admin/stats', admin, async (req, res) => {
-  res.json({ store: catalog.kind, ...(await catalog.stats()), seed: seedJob, themes_planned: SEED.themes.map((t) => t.theme) });
+  res.json({ store: catalog.kind, ...(await catalog.stats()), seed: seedJob, themes_planned: SEED.themes.map((t) => t.theme), theme_keys: Object.fromEntries(THEMES.map((t) => [t.theme, t.key])), min_items: MIN_ITEMS });
 });
 
 app.post('/api/admin/seed', admin, (req, res) => {
@@ -1392,6 +1452,7 @@ if (require.main === module) {
 
 app._board = { bestName, LAZY_NAME, fitCheck, chooseFrom, FIT_SYSTEM, boardCandidate, BOARD_PLANNER_SYSTEM, PERSONALIZED, queryLadder, findBoardProduct, cleanPlan, DIRECTIONS_SYSTEM, LOOK_ROLES, KID_ROLES, rolesFor, cleanMotif, needsFitCheck, streamAgentTool, catalogPick, colorWord };
 app._retagCharacters = retagCharacters;
+app._resetThemeStock = () => { stockCache = { at: 0, data: null }; };
 app._catalog = catalog;
 app._seedJob = seedJob;
 module.exports = app;

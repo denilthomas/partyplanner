@@ -955,8 +955,7 @@
     const q = M.questionFor(key, a);
     const step = askHistory.length + 1;
     $('#ask-occasion').textContent = a.occasion || 'Your party';
-    // "Who's it for?" always leads to one more question (interests or the feel).
-    const total = step + left.length - 1 + (key === 'who' ? 1 : 0);
+    const total = step + left.length - 1;
     $('#ask-progress').textContent = askEditing ? 'Change your answer' : `${step} of ${total}`;
     $('#ask-title').textContent = key === 'star' && a.age === 1 ? "What's the little one's name?" : q.title;
     askBody.innerHTML = '';
@@ -964,7 +963,9 @@
     askNext.classList.add('hidden');
     askDraft = {};
 
-    if (q.options) {
+    if (q.themes) {
+      renderThemeQuestion(key, q, a);
+    } else if (q.options) {
       const grid = document.createElement('div');
       grid.className = 'ask-options';
       const current = a[key] != null ? a[key] : askRemember[key];
@@ -1007,6 +1008,93 @@
     }
   }
 
+  // ── Theme: one we carry, typed, or Help me pick ──
+  // Only themes with enough kept items are offered, so every look is built
+  // from vetted products. A typed theme we don't carry gets the closest ones.
+  let themeReq = 0;
+  function themeQuery(a, extra = {}) {
+    const into = a.which && !['mix', 'own', 'skip'].includes(a.which) ? a.which : a.into;
+    const params = { occasion: a.age === 1 ? 'first birthday' : (a.occasion || ''), who: a.who || '', month: Number(a.when) || '', into: into && into !== 'skip' ? into : '', ...extra };
+    return Object.entries(params).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  }
+
+  function themeCard(t, onPick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'theme-card';
+    b.innerHTML = `<span class="theme-photo">${t.photo ? `<img src="${escapeHtml(t.photo)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</span><span class="theme-label">${escapeHtml(t.label)}</span>`;
+    b.addEventListener('click', onPick);
+    return b;
+  }
+
+  function renderThemeQuestion(key, q, a) {
+    const mine = ++themeReq;
+    const list = document.createElement('div');
+    list.className = q.cards ? 'theme-cards' : 'ask-options';
+    list.innerHTML = '<div class="theme-loading">Loading themes…</div>';
+    askBody.appendChild(list);
+    let free = null;
+    if (q.free) {
+      free = document.createElement('div');
+      free.className = 'ask-free';
+      free.innerHTML = `<input class="pp-text-input" type="text" maxlength="60" placeholder="${escapeHtml(q.free)}"><button type="button" class="btn btn-primary btn-sm">Go</button>`;
+      const input = free.querySelector('input');
+      const go = () => { const v = input.value.trim(); if (v) typedTheme(v, a); };
+      free.querySelector('button').addEventListener('click', go);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      askBody.appendChild(free);
+    }
+    if (key === 'theme') {
+      const help = document.createElement('button');
+      help.type = 'button';
+      help.className = 'btn btn-secondary help-pick';
+      help.textContent = 'Help me pick ✨';
+      help.addEventListener('click', () => applyAnswer('theme', 'help'));
+      askBody.appendChild(help);
+    }
+    fetch(`/api/themes?${themeQuery(a)}`).then((r) => r.json()).catch(() => ({ themes: [] })).then(({ themes = [] }) => {
+      if (mine !== themeReq) return;
+      list.innerHTML = '';
+      if (!themes.length) {
+        list.innerHTML = key === 'pick' ? '<p class="theme-empty">No themes ready for this one yet. Skip and we\'ll suggest looks.</p>' : '';
+        return;
+      }
+      if (!q.cards) {
+        const h = document.createElement('div');
+        h.className = 'ask-label';
+        h.textContent = 'Ready to shop';
+        list.before(h);
+      }
+      themes.forEach((t) => list.appendChild(q.cards
+        ? themeCard(t, () => applyAnswer('pick', t.label))
+        : chip(t.label, a.theme === t.label, () => applyAnswer('theme', t.label))));
+    });
+  }
+
+  // Typed: use our theme if we carry it; otherwise show the closest ones.
+  async function typedTheme(text, a) {
+    const mine = ++themeReq;
+    let r = { match: null, closest: [] };
+    try { r = await (await fetch(`/api/themes/match?${themeQuery(a, { q: text })}`)).json(); } catch { /* offline: take it as typed */ }
+    if (mine !== themeReq) return;
+    if (r.match) return applyAnswer('theme', r.match.label);
+    if (!r.closest || !r.closest.length) return applyAnswer('theme', text); // nothing stocked to steer to
+    askBody.innerHTML = '';
+    $('#ask-title').textContent = `We don't have “${text}” yet`;
+    const p = document.createElement('p');
+    p.className = 'theme-empty';
+    p.textContent = 'We only show themes we\'ve hand-picked real products for. These are the closest:';
+    const cards = document.createElement('div');
+    cards.className = 'theme-cards';
+    r.closest.forEach((t) => cards.appendChild(themeCard(t, () => applyAnswer('theme', t.label))));
+    const help = document.createElement('button');
+    help.type = 'button';
+    help.className = 'btn btn-secondary help-pick';
+    help.textContent = 'Help me pick ✨';
+    help.addEventListener('click', () => applyAnswer('theme', 'help'));
+    askBody.append(p, cards, help);
+  }
+
   if (askNext) askNext.addEventListener('click', () => {
     const key = askBody.dataset.q;
     if (key === 'star') {
@@ -1030,7 +1118,7 @@
   });
 
   // "Because you said": what the looks are built from; tap one to change it.
-  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'into', 'which', 'feel', 'age'], into: ['into', 'which'], feel: ['feel'], where: ['where', 'size'] };
+  const FORGET = { occasion: [], star: ['name', 'age', 'star'], who: ['who', 'theme', 'when', 'into', 'which', 'feel', 'age'], theme: ['theme', 'when', 'into', 'which'], into: ['theme', 'into', 'which'], feel: ['feel'], where: ['where', 'size'] };
   function renderBecause() {
     const el = $('#because');
     if (!el) return;

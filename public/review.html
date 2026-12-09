@@ -88,6 +88,8 @@
       <div id="picks-results" style="margin-top:6px"></div>
     </div>
     <div class="sub" id="seed-status" style="margin-top:6px"></div>
+    <div class="sub" style="margin-top:4px">A theme goes <b>live</b> for users at <span id="min-items">8</span>+ kept items.</div>
+    <details id="asks" class="hidden" style="margin-top:8px"><summary class="sub">People asked for, not stocked (<span id="asks-n">0</span>)</summary><ul id="asks-list" class="sub" style="margin:6px 0 0;padding-left:18px"></ul></details>
     <div class="bar hidden" id="seed-bar"><i></i></div>
   </header>
   <main>
@@ -133,15 +135,31 @@
     $('#counts').textContent = `${s.pending} to review · ${s.approved} kept · ${s.cut} cut` + (s.store === 'memory' ? ' · not saved (no database yet)' : '');
     const sel = $('#theme');
     const cur = sel.value;
-    const names = [...new Set([...s.themes_planned, ...Object.keys(s.themes)])];
+    // planned themes, then any other theme items were filed under; counts are by the theme's key
+    const keys = s.theme_keys || {};
+    const covered = new Set(Object.values(keys));
+    const names = [...s.themes_planned, ...Object.keys(s.themes).filter((k) => !covered.has(k) && !s.themes_planned.includes(k))];
     sel.innerHTML = '<option value="">All themes</option>' + names.map((t) => {
-      const c = s.themes[t] || {};
-      const counts = [c.pending ? `${c.pending} to review` : '', c.approved ? `${c.approved} kept` : ''].filter(Boolean).join(' · ') || 'empty';
+      const c = s.themes[keys[t] || t] || {};
+      const live = (c.approved || 0) >= (s.min_items || 8) ? '✓ live · ' : '';
+      const counts = live + ([c.pending ? `${c.pending} to review` : '', c.approved ? `${c.approved} kept` : ''].filter(Boolean).join(' · ') || 'empty');
       return `<option value="${esc(t === '(gap)' ? '' : t)}">${esc(t === '(gap)' ? 'found while making looks' : t)} (${counts})</option>`;
     }).join('');
     sel.value = cur;
     seedView(s.seed);
+    $('#min-items').textContent = s.min_items || 8;
+    refreshAsks();
     return s;
+  }
+
+  // Themes people typed that we don't carry yet: what to stock next.
+  async function refreshAsks() {
+    try {
+      const { requests = [] } = await api('/api/admin/requests');
+      $('#asks').classList.toggle('hidden', !requests.length);
+      $('#asks-n').textContent = requests.length;
+      $('#asks-list').innerHTML = requests.slice(0, 30).map((r) => `<li><b>${esc(r.q)}</b> · asked ${r.n}×${r.occasions.length ? ` · ${esc(r.occasions.join(', '))}` : ''}</li>`).join('');
+    } catch { /* older server */ }
   }
 
   let poll = null;
